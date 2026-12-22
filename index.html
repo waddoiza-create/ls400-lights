@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#140b1c">
+<title>LS400 lights</title>
+<meta name="claude:search" content="A phone remote for custom LED taillights on a Lexus LS400, with a live 3D render of the car's rear at night showing all 954 LEDs running the selected show mode. Connects to an ESP32 over Bluetooth to pick modes, brightness, speed and colour, and has a drive cluster with a tachometer, turn signals and a hold-to-rev gas pedal. Works like a car configurator crossed with an instrument cluster, and runs as a demo without Bluetooth.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira:wdth,wght@75..125,300..700&display=swap" rel="stylesheet">
+<style>
+/* IDEA the phone becomes the LS400's second instrument cluster: the car's rear at night, live, above its controls
+   COLOUR plum night #140b1c (the car's paint in shadow), warm white ink, taillight red #ff3527 as the one accent,
+          Optitron teal #72e6d6 only inside the gauge, as on the real cluster
+   TYPE Saira: wide and light for names, like the LS400 badge; normal width for everything else */
+:root{color-scheme:dark;--bg:#140b1c;--pl:#1d1228;--pl2:#2a1a39;--ln:#3a2a4a;--ink:#f3edf5;--mu:#b9abc4;--tail:#ff3527;--opt:#72e6d6;--sig:#45e07f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.5 Saira,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+h2{font-stretch:112%;font-weight:500;font-size:20px;line-height:1.2;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr)}
+.stage{position:sticky;top:0;z-index:5;height:clamp(280px,44svh,580px);background:radial-gradient(120% 90% at 50% 70%,#24132f,#0e0713 70%);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#flat{image-rendering:pixelated;object-fit:contain;padding:22% 18px}
+#gl{opacity:0;transition:opacity .9s}
+.stage.live #gl{opacity:1}.stage.live #flat{display:none}
+.bar{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));pointer-events:none}
+.bar>*{pointer-events:auto}
+.mark{font-stretch:125%;font-weight:300;font-size:20px;letter-spacing:.03em;white-space:nowrap}
+.mark b{font-weight:600}
+.link{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mu)}
+.dot{width:9px;height:9px;flex:none;border-radius:50%;background:#5b4a68}
+.dot.ok{background:var(--sig);box-shadow:0 0 0 4px rgba(69,224,127,.18)}
+.pri{min-height:44px;padding:0 18px;border-radius:22px;border:0;background:var(--tail);color:#200402;font-weight:650;white-space:nowrap}
+.pri.off{background:var(--pl2);color:var(--ink);border:1px solid var(--ln);font-weight:500}
+.hud{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:40px max(16px,env(safe-area-inset-right)) 14px max(16px,env(safe-area-inset-left));pointer-events:none;background:linear-gradient(rgba(14,7,19,0),rgba(14,7,19,.8))}
+h1{font-stretch:125%;font-weight:300;font-size:clamp(32px,6vw,52px);line-height:1.05;letter-spacing:-.01em;margin:0;overflow-wrap:anywhere}
+#sub{margin:6px 0 0;color:var(--mu);font-size:15px;max-width:52ch}
+#sub b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+#view{pointer-events:auto;flex:none;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--ln);background:rgba(20,11,28,.72);font-size:14px;color:var(--ink)}
+.load{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin-top:-34px;font-size:14px;color:var(--mu);pointer-events:none;white-space:nowrap}
+.stage.live .load{display:none}
+.tip{position:absolute;z-index:2;max-width:240px;padding:8px 12px;border-radius:10px;background:rgba(29,18,40,.94);border:1px solid var(--ln);font-size:14px;line-height:1.35;pointer-events:none;transform:translate(-50%,calc(-100% - 14px))}
+.note{position:absolute;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 54px);z-index:3;padding:14px 16px;border-radius:14px;background:#22142f;border:1px solid var(--ln);font-size:15px}
+.note p{margin:0 0 10px}.note p:last-of-type{margin-bottom:12px}
+@media(min-width:980px){
+  .app{grid-template-columns:minmax(0,1.55fr) minmax(380px,1fr)}
+  .stage{height:100svh}
+}
+</style>
+<main class="app">
+<section class="stage" id="stage" aria-label="Live 3D view of the car">
+  <canvas id="flat" width="405" height="33" aria-hidden="true"></canvas>
+  <canvas id="gl" role="img" aria-label="3D render of the LS400's rear with the taillight LEDs running the current mode. Drag to turn it, pinch to zoom, tap an LED to see where it is."></canvas>
+  <p class="load" id="load">Loading the 3D car…</p>
+  <div class="bar">
+    <div class="mark"><b>LS400</b> lights</div>
+    <div class="link"><span class="dot" id="dot"></span><span id="linkTxt">Preview</span><button class="pri" id="connect" type="button">Connect</button></div>
+  </div>
+  <div class="note" id="note" hidden>
+    <p>Bluetooth isn't available here, so the page is running as a preview. It's also blocked inside the claude.ai viewer.</p>
+    <p>On iPhone, open this page in Bluefy, a free browser on the App Store that supports Bluetooth. On Android or a computer, use Chrome.</p>
+    <button class="pri off" id="noteOk" type="button">Got it</button>
+  </div>
+  <div class="tip" id="tip" hidden></div>
+  <div class="hud">
+    <div aria-live="polite"><h1 id="name">Plasma</h1><p id="sub">Preview</p></div>
+    <button id="view" type="button">View: corner</button>
+  </div>
+</section>
+<div class="side">
+
+<style>
+.side{padding:6px max(16px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.sec{padding:22px 0;border-top:1px solid var(--ln)}
+.side>.sec:first-of-type{border-top:0;padding-top:16px}
+.hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--ln);background:var(--pl);font-size:15px;white-space:nowrap}
+.btn:hover{border-color:#5a4570}
+.btn[aria-pressed=true]{background:var(--pl2);border-color:var(--ink)}
+.ico{display:inline-grid;place-items:center;width:52px;padding:0}
+.ico svg{width:20px;height:20px;fill:currentColor}
+.hint{font-size:14px;color:var(--mu);margin:12px 0 0;max-width:60ch}
+.trans{display:grid;grid-template-columns:repeat(3,52px) minmax(0,1fr) minmax(0,1fr);gap:8px}
+@media(min-width:980px){.side{padding-top:18px;padding-left:28px;padding-right:28px}}
+</style>
+<section class="sec" aria-label="Playback">
+  <div class="trans">
+    <button class="btn ico" id="prev" type="button" aria-label="Previous mode"><svg viewBox="0 0 20 20"><path d="M4 3h2.4v14H4zM17 3v14L7.5 10z"/></svg></button>
+    <button class="btn ico" id="pause" type="button" aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M5 3h3.6v14H5zm6.4 0H15v14h-3.6z"/></svg></button>
+    <button class="btn ico" id="next" type="button" aria-label="Next mode"><svg viewBox="0 0 20 20"><path d="M13.6 3H16v14h-2.4zM3 3l9.5 7L3 17z"/></svg></button>
+    <button class="btn" id="auto" type="button" aria-pressed="true">Auto 10 s</button>
+    <button class="btn" id="off" type="button" aria-pressed="false">Lights off</button>
+  </div>
+</section>
+
+<style>
+.rail{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:minmax(210px,62vw);gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:16px;scrollbar-width:none;margin-inline:calc(-1*max(16px,env(safe-area-inset-left)));padding:4px max(16px,env(safe-area-inset-left))}
+.rail::-webkit-scrollbar{display:none}
+.card{scroll-snap-align:start;display:grid;gap:9px;padding:11px 12px 12px;border-radius:14px;border:1px solid var(--ln);background:var(--pl);text-align:left}
+.card:hover{border-color:#5a4570}
+.card canvas{display:block;width:100%;height:auto;aspect-ratio:405/33;border-radius:3px;background:#0b0610;image-rendering:auto}
+.card span{display:flex;align-items:baseline;gap:10px;font-size:15px;line-height:1.25}
+.card i{font-style:normal;color:var(--mu);font-variant-numeric:tabular-nums;min-width:1.3em}
+.card em{margin-left:auto;font-style:normal;font-size:13px;color:var(--mu)}
+.card[aria-pressed=true]{border-color:var(--tail);background:#2b1222}
+.card[aria-pressed=true] i{color:#ff9b93}
+.pager{display:flex;gap:6px}
+.pager .btn{width:44px;padding:0}
+@media(min-width:980px){.rail{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;margin-inline:-4px;padding:4px}.pager{display:none}}
+</style>
+<section class="sec">
+  <div class="hd"><h2>Show modes</h2><div class="pager"><button class="btn" id="railL" type="button" aria-label="Scroll modes back">‹</button><button class="btn" id="railR" type="button" aria-label="Scroll modes on">›</button></div></div>
+  <div class="rail" id="rail"></div>
+</section>
+
+<style>
+.drive .clu{position:relative;display:grid;justify-items:center;padding:8px 0 6px;border-radius:18px;background:radial-gradient(90% 80% at 50% 60%,#08050b,#000 80%);border:1px solid #2a2030}
+#gauge{width:min(100%,340px,42svh);height:auto;display:block;opacity:.22;transition:opacity .7s}
+.drive[data-on=true] #gauge{opacity:1}
+#gauge text{font-family:Saira,system-ui,sans-serif}
+.tt{position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between;pointer-events:none}
+.tt .btn{pointer-events:auto;background:#0d0911;border-color:#2a2030;min-width:56px;padding:0 10px}
+.tt #hz{position:absolute;left:50%;top:calc(100% + 0px);transform:translate(-50%,0);display:none}
+.tt svg{width:26px;height:22px;fill:#22402e;vertical-align:middle}
+.tt .lit svg{fill:var(--sig)}
+.sw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.sw .btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 8px}
+@media(max-width:420px){.sw .btn{font-size:14px;gap:6px}}
+.sw .btn b{width:8px;height:8px;border-radius:50%;background:#4a3a58}
+.sw .btn[aria-pressed=true] b{background:var(--lamp,#fff);box-shadow:0 0 10px var(--lamp,#fff)}
+.ped{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:end;margin-top:10px}
+.gas{min-height:104px;border-radius:16px;border:1px solid var(--ln);background:repeating-linear-gradient(0deg,#2b1d38 0 7px,#1e1429 7px 14px);font-weight:600;font-size:17px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:transform .08s}
+.gas.on{transform:translateY(3px) scale(.985);background:repeating-linear-gradient(0deg,#6a1610 0 7px,#4a0f0b 7px 14px);border-color:var(--tail)}
+.wake{display:none;margin-top:14px}
+.drive[data-on=false] .wake{display:block}
+.drive[data-on=false] .sw,.drive[data-on=false] .ped,.drive[data-on=false] .tt{display:none}
+</style>
+<section class="sec drive" id="drive" data-on="false">
+  <div class="hd"><h2>Drive</h2><button class="btn" id="snd" type="button" aria-pressed="false">Engine sound</button></div>
+  <div class="clu">
+    <svg id="gauge" viewBox="0 0 320 222" role="img" aria-label="Tachometer"></svg>
+    <div class="tt">
+      <button class="btn" id="tl" type="button" data-c="left" aria-label="Left signal" aria-pressed="false"><svg viewBox="0 0 26 22"><path d="M0 11 11 1v6h15v8H11v6z"/></svg></button>
+      <button class="btn" id="tr" type="button" data-c="right" aria-label="Right signal" aria-pressed="false"><svg viewBox="0 0 26 22"><path d="M26 11 15 1v6H0v8h15v6z"/></svg></button>
+    </div>
+  </div>
+  <div class="wake">
+    <p class="hint" style="margin:0 0 12px">The cluster wakes up in the two drive modes. The gas pedal revs the engine, and flames start at the 6,000 rpm redline.</p>
+    <div class="row"><button class="btn" type="button" data-c="f 16">Drive sim</button><button class="btn" type="button" data-c="f 17">Fire breath</button></div>
+  </div>
+  <div class="sw">
+    <button class="btn" id="dl" type="button" data-c="lights" aria-pressed="false" style="--lamp:#ff5a4c"><b></b>Lights</button>
+    <button class="btn" id="db" type="button" data-c="brake" aria-pressed="false" style="--lamp:#ff2a1a"><b></b>Brake</button>
+    <button class="btn" id="dr" type="button" data-c="reverse" aria-pressed="false"><b></b>Reverse</button>
+    <button class="btn" id="hz" type="button" data-c="hazard" aria-pressed="false" style="--lamp:#ffa21a"><b></b>Hazards</button>
+  </div>
+  <div class="ped">
+    <button class="gas" id="gas" type="button">Hold for gas</button>
+    <label class="slide"><span>Hand throttle <output id="thrO">0%</output></span><input type="range" id="thr" min="0" max="100" step="1" value="0"></label>
+  </div>
+</section>
+
+<style>
+.slide{display:block}
+.slide span{display:flex;justify-content:space-between;font-size:15px;margin-bottom:2px}
+output{font-variant-numeric:tabular-nums;color:var(--mu)}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:36px;margin:0;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--ink) var(--p,50%),#3d2c4d var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-11px;border-radius:50%;background:var(--ink);border:5px solid var(--bg)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#3d2c4d}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--ink)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--ink);border:4px solid var(--bg)}
+.look{display:grid;gap:14px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:var(--pl);border:1px solid var(--ln)}
+.seg button{min-height:40px;border:0;border-radius:10px;background:none;color:var(--mu);font-size:15px}
+.seg button[aria-pressed=true]{background:var(--pl2);color:var(--ink)}
+.lbl{display:block;font-size:15px;margin-bottom:6px}
+.sws{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.swc{width:44px;height:44px;border-radius:50%;border:2px solid var(--ln);background:var(--c)}
+.swc:hover{border-color:var(--ink)}
+.pick{position:relative;width:44px;height:44px;border-radius:50%;border:2px dashed #6a5680;display:grid;place-items:center;font-size:13px;color:var(--mu)}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;border:0;padding:0}
+</style>
+<section class="sec">
+  <h2 style="margin-bottom:14px">Look</h2>
+  <div class="look">
+    <label class="slide"><span>Brightness <output id="briO">255</output></span><input type="range" id="bri" min="0" max="255" step="1" value="255"></label>
+    <label class="slide"><span>Speed <output id="spdO">100%</output></span><input type="range" id="spd" min="25" max="300" step="5" value="100"></label>
+    <div><span class="lbl" id="mapL">Effect spread</span><div class="seg" id="map" role="group" aria-labelledby="mapL"><button type="button" data-c="e w" aria-pressed="true">Whole rear</button><button type="button" data-c="e m" aria-pressed="false">Mirrored</button><button type="button" data-c="e p" aria-pressed="false">Each panel</button></div></div>
+    <div><span class="lbl">Solid colour</span>
+      <div class="sws" id="sws">
+        <button class="swc" type="button" style="--c:#ff0000" data-rgb="255 0 0" aria-label="Taillight red"></button>
+        <button class="swc" type="button" style="--c:#ff7a00" data-rgb="255 110 0" aria-label="Amber"></button>
+        <button class="swc" type="button" style="--c:#ffffff" data-rgb="255 255 255" aria-label="White"></button>
+        <button class="swc" type="button" style="--c:#4aa8ff" data-rgb="60 150 255" aria-label="Ice blue"></button>
+        <button class="swc" type="button" style="--c:#8a3cff" data-rgb="120 30 255" aria-label="Purple"></button>
+        <label class="pick" aria-label="Pick any colour">Any<input type="color" id="anyc" value="#ff3527"></label>
+      </div>
+      <p class="hint">A solid colour leaves the show. Tap any mode to go back.</p>
+    </div>
+    <div><span class="lbl" id="limL">Current limit</span><div class="row" id="lim" role="group" aria-labelledby="limL">
+      <button class="btn" type="button" data-c="m 0" aria-pressed="true">Off</button><button class="btn" type="button" data-c="m 5000" aria-pressed="false">5 A</button><button class="btn" type="button" data-c="m 10000" aria-pressed="false">10 A</button><button class="btn" type="button" data-c="m 15000" aria-pressed="false">15 A</button><button class="btn" type="button" data-c="m 20000" aria-pressed="false">20 A</button></div>
+      <p class="hint">FastLED dims everything to stay under the limit. Set it a little below what your 5 V supply can deliver, so heavy modes like Fire breath don't freeze the board.</p>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2 style="margin-bottom:14px">3D view</h2>
+  <div class="look">
+    <div><span class="lbl" id="lensL">Lens on the render</span><div class="seg" id="lens" role="group" aria-labelledby="lensL"><button type="button" data-lens="clear" aria-pressed="true">Clear</button><button type="button" data-lens="smoked" aria-pressed="false">Smoked</button><button type="button" data-lens="stock" aria-pressed="false">Stock red</button></div></div>
+    <div class="row"><button class="btn" id="path" type="button" aria-pressed="false">Show data path</button><button class="btn" id="anim" type="button" aria-pressed="true">Animate</button></div>
+    <p class="hint" style="margin:0">The render runs the same 18 modes on the real panel layout, at 13 mm pitch. These settings only change the render, not the car.</p>
+  </div>
+</section>
+
+<style>
+details.sec summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;min-height:44px}
+details.sec summary::-webkit-details-marker{display:none}
+details.sec summary::after{content:"";width:10px;height:10px;border-right:2px solid var(--mu);border-bottom:2px solid var(--mu);transform:rotate(45deg);margin-right:6px}
+details[open].sec summary::after{transform:rotate(-135deg)}
+.shop{display:grid;gap:18px;margin-top:12px}
+.tests{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.tests .btn{text-align:left;white-space:normal;line-height:1.25;padding:8px 12px}
+.cmd{display:flex;gap:8px}
+.cmd input{flex:1;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--ln);background:#0f0915;font-size:16px}
+select{min-height:44px;padding:0 10px;border-radius:12px;border:1px solid var(--ln);background:var(--pl);font-size:16px}
+#stat{font-size:14px;color:var(--mu);margin:0}
+footer{padding:26px 0 8px;border-top:1px solid var(--ln);font-size:14px;color:var(--mu)}
+footer p{margin:0 0 8px;max-width:62ch}
+</style>
+<details class="sec" id="shopD">
+  <summary><h2>Workshop</h2></summary>
+  <div class="shop">
+    <div><span class="lbl">Wiring tests</span><div class="tests" id="tests"></div></div>
+    <div><span class="lbl" id="lineL">Data line for tests</span><div class="row" id="lines" role="group" aria-labelledby="lineL">
+      <button class="btn" type="button" data-c="l 0" aria-pressed="true">All</button><button class="btn" type="button" data-c="l 1" aria-pressed="false">LH outer</button><button class="btn" type="button" data-c="l 2" aria-pressed="false">LH inner</button><button class="btn" type="button" data-c="l 3" aria-pressed="false">RH inner</button><button class="btn" type="button" data-c="l 4" aria-pressed="false">RH outer</button></div></div>
+    <div class="row">
+      <label>Colour order <select id="order"><option>rgb</option><option>rbg</option><option>grb</option><option>gbr</option><option>brg</option><option>bgr</option></select></label>
+      <label>Frame rate <select id="fpsS"><option value="30">30 fps</option><option value="45">45 fps</option><option value="60">60 fps</option><option value="90">90 fps</option></select></label>
+    </div>
+    <div class="row"><button class="btn" type="button" data-c="hold" id="holdB" aria-pressed="false">Hold LEDs</button><button class="btn" type="button" data-c="go">Resume LEDs</button><button class="btn" type="button" data-c="state">Refresh status</button></div>
+    <form class="cmd" id="cmdF"><input id="cmdT" placeholder="Any Serial command, like f 4" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"><button class="btn" type="submit">Send</button></form>
+    <p id="stat">No problems reported.</p>
+  </div>
+</details>
+<footer>
+  <p>Talks to the LS400 show sketch on the ESP32 over Bluetooth, as LS400-Lights. On iPhone, open this page in Bluefy.</p>
+  <p>Render colours are approximate. Real LEDs look brighter at low levels than a screen shows.</p>
+</footer>
+</div>
+</main>
+<script>
+{
+// ================= panel geometry (from the show preview, mm, seen from behind) =================
+const PITCH=13,GAP=6,PH=9*PITCH+2*GAP,PLATE=165,SEAM=14,EDGE=916;
+const P=[{name:'LH outer',cols:30,side:'L'},{name:'LH inner',cols:24,side:'L'},{name:'RH inner',cols:23,side:'R',notch:true},{name:'RH outer',cols:30,side:'R'}];
+P[1].x0=-PLATE-P[1].cols*PITCH;P[0].x0=P[1].x0-SEAM-P[0].cols*PITCH;P[2].x0=PLATE;P[3].x0=PLATE+P[2].cols*PITCH+SEAM;
+const L=[];let NC=0;
+P.forEach((p,pi)=>{
+  p.x1=p.x0+p.cols*PITCH;p.line=pi+1;p.leds=[];p.col0=NC;NC+=p.cols;
+  const n=p.cols,RL=2*(n+9)-4;
+  for(let r=0;r<9;r++)for(let c=0;c<n;c++){
+    if(p.notch&&((r===0&&c>=2&&c<=6)||(r===1&&c>=3&&c<=6)))continue;
+    let g=-1;
+    if(r===0)g=c;else if(c===n-1)g=n-1+r;else if(r===8)g=n+7+(n-1-c);else if(c===0)g=2*n+6+(8-r);
+    p.leds.push(L.length);
+    L.push({pi,r,c,ob:p.side==='L'?c:n-1-c,sec:(r/3)|0,col:p.col0+c,x:p.x0+PITCH/2+c*PITCH,y:PITCH/2+r*PITCH+GAP*((r/3)|0),ring:g<0?-1:g/RL});
+  }
+});
+const N=L.length;let off=0;P.forEach(p=>{p.off=off;off+=p.leds.length;});
+const minX=P[0].x0,maxX=P[3].x1;
+let NW=2,WELLD=[55,54],mapping='whole';const seeded=s=>()=>(s=s*16807%2147483647)/2147483647;
+const IDLE=700,RED=6000,LIM=7500;
+const DRV={lights:true,left:false,right:false,hazard:false,brake:false,rev:false,thr:0,pedal:false,rpm:IDLE,cut:0,pop:0,popN:0,blinkT:0,lightT:9};
+function driveStep(dt){const th=Math.max(DRV.thr,DRV.pedal?1:0),tg=IDLE+th*(LIM+500-IDLE);
+  if(DRV.cut>0){DRV.cut-=dt;DRV.rpm-=5000*dt;}
+  else{const rate=tg>DRV.rpm?2600+1500*th:2200;DRV.rpm+=Math.max(-rate*dt,Math.min(rate*dt,tg-DRV.rpm));if(DRV.rpm>=LIM){DRV.rpm=LIM;DRV.cut=.07;DRV.pop=1;DRV.popN++;}}
+  DRV.rpm=Math.max(IDLE-60,DRV.rpm);DRV.pop*=Math.pow(.5,dt/.08);
+  if(DRV.left||DRV.right||DRV.hazard)DRV.blinkT+=dt;DRV.lightT+=dt;}
+const fireI=()=>Math.max(.05,Math.min(1,(DRV.rpm-IDLE)/(LIM-IDLE)))**.85;
+const fireCol=(h,I,r)=>I>.7&&r===8&&h>.85?[.5,.65,1]:h<.4?[h/.4*.9,0,0]:h<.75?[1,(h-.4)/.35*.6,0]:[1,.6+(h-.75)*1.6,(h-.75)*2.4];
+function mkFire(){const H=new Float32Array(NC*9);let acc=0;return {
+  step(dt,I){acc+=dt;while(acc>1/60){acc-=1/60;const cool=.5-.3*I,sp=.03+.6*I,sh=.35+.55*I;
+    for(let c=0;c<NC;c++){const o=c*9;for(let k=0;k<9;k++)H[o+k]=Math.max(0,H[o+k]-Math.random()*cool*(.6+k*.12));for(let k=8;k>=2;k--)H[o+k]=(H[o+k-1]+H[o+k-2]*2)/3;if(Math.random()<sp){const k=(Math.random()*(1+2*I))|0;H[o+k]=Math.min(1,H[o+k]+sh*(.6+.4*Math.random()));}}}},
+  get:d=>H[d.col*9+8-d.r]};}
+const addC=(c,r,g,b2)=>[Math.min(1,c[0]+r),Math.min(1,c[1]+g),Math.min(1,c[2]+b2)];
+function applyMapping(m){mapping=m;L.forEach(d=>{const p=P[d.pi];
+  const uw=(d.x-minX)/(maxX-minX),um=Math.min(1,Math.max(0,(Math.abs(d.x)-PLATE)/(EDGE-PLATE))),up=d.ob/(p.cols-1);
+  const dep=Math.round((Math.abs(d.x)-PLATE)/PITCH-.5);d.PM=um;
+  if(m==='whole'){d.U=uw;d.D=Math.abs(uw-.5)*2;d.G=d.x<0?0:1;d.rf=d.ring;d.VX=Math.round((d.x-minX)/PITCH-.5);d.VW=135;d.W=d.x<0?0:1;d.DP=dep;}
+  else if(m==='mirror'){d.U=um;d.D=um;d.G=d.x<0?0:1;d.rf=d.ring<0?-1:(p.side==='R'?(1-d.ring)%1:d.ring);d.VX=54-dep;d.VW=55;d.W=0;d.DP=dep;}
+  else{d.U=up;d.D=Math.abs(up-.5)*2;d.G=d.pi%2;d.rf=d.ring;d.VX=d.ob;d.VW=p.cols;d.W=d.pi;d.DP=p.cols-1-d.ob;}
+});
+L.forEach(d=>{const p=P[d.pi];d.FX=m==='whole'?d.col:m==='mirror'?d.VX:d.c;d.FW=m==='whole'?NC:m==='mirror'?55:p.cols;});
+NW=m==='panel'?4:m==='mirror'?1:2;WELLD=new Array(NW).fill(0);L.forEach(d=>{WELLD[d.W]=Math.max(WELLD[d.W],d.DP+1);});}
+const RHI=[[0,22,7],[1,7,7],[2,6,2],[1,2,2],[0,1,0],[1,0,1],[2,1,0],[3,0,7],[2,7,7],[1,8,22],[2,22,8],[3,8,22],[4,22,0],[5,0,22],[6,22,0],[7,0,22],[8,22,0]];
+const BUILT=['bo','to',RHI,'ti'];
+function orderFor(p,k){
+  if(Array.isArray(k)){const o=[];k.forEach(([r,a,b])=>{const st=a<=b?1:-1;for(let c=a;;c+=st){const i=p.leds.find(j=>L[j].r===r&&L[j].c===c);if(i!==undefined)o.push(i);if(c===b)break;}});return o;}
+  const rows=[0,1,2,3,4,5,6,7,8];if(k[0]==='b')rows.reverse();
+  const o=[];rows.forEach((r,j)=>{const row=p.leds.filter(i=>L[i].r===r).sort((a,b)=>L[a].ob-L[b].ob);if((k[1]==='o')!==(j%2===0))row.reverse();o.push(...row);});return o;}
+P.forEach((p,pi)=>{const o=orderFor(p,BUILT[pi]);p.order=o;o.forEach((i,n)=>{L[i].di=n;L[i].gi=p.off+n;});});
+
+const hsv=(h,s,v)=>{h=((h%1)+1)%1*6;const i=h|0,f=h-i,p=v*(1-s),q=v*(1-s*f),t=v*(1-s*(1-f));return [[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][i%6];};
+const put=(b,i,c)=>{b[i*3]=c[0];b[i*3+1]=c[1];b[i*3+2]=c[2];};
+const BLACK=[0,0,0];
+
+// ================= the 18 show modes (same as the show preview and the sketch) =================
+const MODES=[
+{n:'Rainbow wave',make:()=>(b,t)=>{for(let i=0;i<N;i++){const d=L[i];put(b,i,hsv(t*.12+d.U*1.1+d.r*.025,1,1));}}},
+{n:'Larson scanner',make:()=>{const tr=new Float32Array(N);return (b,t,dt)=>{const f=Math.pow(.5,dt/.12),p=(Math.sin(t*1.7)+1)/2,h=t*.04;for(let i=0;i<N;i++){const d=L[i],q=d.sec===1?1-p:p,x=(d.U-q)/.035;tr[i]=Math.max(tr[i]*f,Math.exp(-x*x));put(b,i,hsv(h,1,tr[i]));}};}},
+{n:'Orbit comets',make:()=>(b,t)=>{for(let i=0;i<N;i++){const d=L[i];if(d.rf<0){put(b,i,hsv(t*.05+d.pi*.25,1,.05));continue;}let v=0,s=1,hh=0;for(const o of [0,.5]){const g=((t*.22+o-d.rf)%1+1)%1;if(g<.14){const w=(1-g/.14)**2;if(w>v){v=w;s=Math.min(1,g/.02);hh=o;}}}put(b,i,hsv(t*.05+hh*.5,.15+.85*s,v));}}},
+{n:'Plasma',make:()=>(b,t)=>{for(let i=0;i<N;i++){const d=L[i],x=d.U*9,y=d.r/4;const v=Math.sin(x+t*1.3)+Math.sin(y*2+t*.9)+Math.sin((x+y)*.7+t*1.7)+Math.sin(Math.hypot(x-4.5+Math.sin(t*.5)*3,y-1)*1.4-t*2);put(b,i,hsv(v/8+t*.03,1,1));}}},
+{n:'Fire',make:()=>{const H=new Float32Array(NC*9);let acc=0;return (b,t,dt)=>{acc+=dt;while(acc>1/60){acc-=1/60;for(let c=0;c<NC;c++){const o=c*9;for(let k=0;k<9;k++)H[o+k]=Math.max(0,H[o+k]-Math.random()*.15);for(let k=8;k>=2;k--)H[o+k]=(H[o+k-1]+H[o+k-2]*2)/3;if(Math.random()<.5){const k=(Math.random()*3)|0;H[o+k]=Math.min(1,H[o+k]+.55+Math.random()*.4);}}}for(let i=0;i<N;i++){const d=L[i],h=H[d.col*9+8-d.r];put(b,i,h<1/3?[h*3,0,0]:h<2/3?[1,(h-1/3)*3,0]:[1,1,(h-2/3)*3]);}};}},
+{n:'Sparkle',make:()=>{const s=new Float32Array(N*3);return (b,t,dt)=>{const f=Math.pow(.5,dt/.16);for(let j=0;j<N*3;j++)s[j]*=f;let n=N*dt*.5;while(n>0){if(Math.random()<Math.min(1,n))put(s,(Math.random()*N)|0,Math.random()<.6?[1,1,1]:hsv(t*.03+.5,.6,1));n--;}const base=hsv(t*.03,1,.07);for(let i=0;i<N;i++)for(let ch=0;ch<3;ch++)b[i*3+ch]=Math.max(base[ch],s[i*3+ch]);};}},
+{n:'Breathe',make:()=>(b,t)=>{const v=((1-Math.cos(t*1.3))/2)**1.6;for(let i=0;i<N;i++)put(b,i,hsv(t*.02+L[i].U*.08,1,.03+.97*v));}},
+{n:'Police strobe',make:()=>(b,t)=>{const ph=t%1,side=ph<.5?0:1,lo=ph%.5,on=lo<.36&&lo%.12<.06;for(let i=0;i<N;i++)put(b,i,on&&L[i].G===side?(side?[0,.2,1]:[1,0,0]):BLACK);}},
+{n:'Stack & drain',make:()=>(b,t)=>{const S=18,T=.28,F=S*T,tt=t%(F+2.8);for(let i=0;i<N;i++){const d=L[i],sg=Math.min(S-1,(d.U*S)|0),blk=hsv(sg/S*.8,1,1);let c=BLACK;
+  if(tt<F){const k=(tt/T)|0,f=(tt%T)/T,hd=1-f*(1-(k+.5)/S);if(sg<k)c=blk;else if(Math.abs(d.U-hd)<.5/S)c=hsv(k/S*.8,.35,1);}
+  else if(tt<F+.6){const w=.6+.4*Math.cos((tt-F)*20);c=blk.map(v=>v*w);}
+  else if(d.U<1-(tt-F-.6)/2.2)c=blk;
+  put(b,i,c);}}},
+{n:'Checker morph',make:()=>(b,t)=>{const m=(Math.sin(t*2.4)+1)/2,A=hsv(t*.025,1,1),B=hsv(t*.025+.5,1,1);for(let i=0;i<N;i++){const d=L[i],w=(d.r+d.c)&1?m:1-m;put(b,i,[A[0]*(1-w)+B[0]*w,A[1]*(1-w)+B[1]*w,A[2]*(1-w)+B[2]*w]);}}},
+{n:'Heartbeat',make:()=>(b,t)=>{const q=x=>(1-Math.cos(x*Math.PI*2))/2;for(let i=0;i<N;i++){const d=L[i],c=((t-d.D*.2)%1.1+1.1)%1.1;let v=c<.14?q(c/.14):(c>=.22&&c<.38?.78*q((c-.22)/.16):0);v*=1-.45*d.D;put(b,i,[v,0,v*.05]);}}},
+{n:'Confetti',make:()=>{const s=new Float32Array(N*3);return (b,t,dt)=>{const f=Math.pow(.5,dt/.22);for(let j=0;j<N*3;j++)s[j]*=f;let n=N*dt*.55;while(n>0){if(Math.random()<Math.min(1,n)){const i=(Math.random()*N)|0,c=hsv(t*.05+Math.random()*.3,.86,1);for(let ch=0;ch<3;ch++)s[i*3+ch]=Math.min(1,s[i*3+ch]+c[ch]);}n--;}b.set(s);};}},
+{n:'Retro platformer',make:()=>{
+  const WL=1400,rnd=seeded(11),gnd=new Uint8Array(WL).fill(1),ledge=new Uint8Array(WL),foe=new Uint8Array(WL),coins=new Set(),got=new Map(),spk=[];
+  let w=24;
+  while(w<WL-30){
+    const run=10+((rnd()*10)|0),kind=rnd();
+    if(kind<.3){const s=w+3+((rnd()*(run-8))|0);for(let k=0;k<3;k++)coins.add((s+k)*9+5);}
+    else if(kind<.55&&run>=12)foe[w+run-5]=1;
+    else if(kind<.8&&run>=12){for(let k=0;k<4;k++)ledge[w+2+k]=1;coins.add((w+3)*9+1);coins.add((w+4)*9+1);}
+    w+=run;const g=2+((rnd()*2)|0);
+    for(let k=0;k<g;k++)gnd[w+k]=0;
+    for(let k=-1;k<=g;k++)coins.add((w+k)*9+(k<0||k===g?3:2));
+    w+=g;
+  }
+  const wm=v=>((v%WL)+WL)%WL,hidden=k=>got.has(k)&&sc-got.get(k)<WL*.9;
+  let sc=0,y=0,vy=0;
+  return (b,t,dt)=>{
+    sc+=dt*9;const hx=mapping==='panel'?5:10,hw=Math.floor(hx+sc);
+    if(y<=0&&vy<=0){y=0;vy=0;if(!gnd[wm(hw+2)]||foe[wm(hw+2)]||foe[wm(hw+3)])vy=21.8;}
+    y+=vy*dt;vy-=79*dt;if(y<0){y=0;vy=0;}
+    const bot=6-Math.round(y),air=y>.3,leg=((sc*1.5)|0)%2;
+    for(let cx=0;cx<2;cx++)for(let r2=bot-2;r2<=bot;r2++){const k=wm(hw+cx)*9+r2;if(coins.has(k)&&!hidden(k)){got.set(k,sc);spk.push({w:wm(hw+cx),r:r2,t});}}
+    while(spk.length&&t-spk[0].t>.4)spk.shift();
+    for(let i=0;i<N;i++){
+      const d=L[i],r=d.r,sw=wm(Math.floor(d.VX+sc)),k=sw*9+r;let c=null;
+      if((d.VX===hx||d.VX===hx+1)&&r>=bot-2&&r<=bot){const fr=d.VX===hx+1;
+        if(r===bot-2)c=[.1,.85,.8];else if(r===bot-1)c=fr?[1,1,.85]:[.1,.85,.8];else c=(air||(fr?leg:!leg))?[.3,.35,1]:null;}
+      if(!c)for(const s of spk){const dd=Math.abs(s.w-sw)+Math.abs(s.r-r),a=1-(t-s.t)/.4;if(dd===0){c=[a,a,a*.8];break;}if(dd===1&&a>.4)c=[a*.6,a*.5,a*.2];}
+      if(!c&&(r===5||r===6)){const f0=foe[sw],f1=foe[wm(sw-1)];if(f0||f1)c=r===5&&f0?[.95,.95,.95]:[.65,.1,.9];}
+      if(!c&&coins.has(k)&&!hidden(k)){const v=.55+.45*Math.sin(t*7+sw);c=[v,v*.78,v*.1];}
+      if(!c&&r===2&&ledge[sw])c=sw%2?[.8,.32,.08]:[.55,.2,.05];
+      if(!c&&r>=7)c=gnd[sw]?(r===7?[.12,.65,.12]:((sw+r)%3?[.4,.17,.04]:[.28,.11,.03])):[0,0,0];
+      if(!c){const hv=d.VX+sc*.3,ht=6-Math.round(1.2+1.2*Math.sin(hv*.23)+.8*Math.sin(hv*.071));if(r>=ht)c=[.1,.03,.12];}
+      if(!c){const dist=Math.hypot(d.VX-d.VW*.7,(r-6.3)*1.1);if(dist<3.2)c=[1,.45+.25*(1-dist/3.2),.08];}
+      if(!c&&r<2){const cw=((Math.floor(d.VX+sc*.5)%23)+23)%23;if(r===0?cw>=3&&cw<=6:cw>=2&&cw<=8)c=[.5,.32,.42];}
+      if(!c){const q=r/6;c=[.06+.32*q,.07*q,.14-.09*q];}
+      put(b,i,c);
+    }
+  };}},
+{n:'Block drop',make:()=>{
+  const SH=[[[0,0],[1,0],[2,0],[3,0]],[[0,0],[1,0],[0,1],[1,1]],[[0,0],[1,0],[2,0],[1,1]],[[1,0],[2,0],[0,1],[1,1]],[[0,0],[1,0],[1,1],[2,1]],[[0,0],[0,1],[1,1],[2,1]],[[2,0],[0,1],[1,1],[2,1]]];
+  const CL=[[1,.35,.3],[1,.78,.2],[.25,.9,.6],[.3,.75,1],[.7,.48,1],[1,.42,.72],[.72,.95,.28]],BG=[.015,.012,.04];
+  const rot=c=>{const q=c.map(([a,b])=>[b,-a]),ma=Math.min(...q.map(v=>v[0])),mb=Math.min(...q.map(v=>v[1]));return q.map(([a,b])=>[a-ma,b-mb]);};
+  const WS=[];for(let w=0;w<NW;w++)WS.push({D:WELLD[w],g:new Int8Array(WELLD[w]*9),pc:null,acc:0,clr:null,over:-1,set:new Set()});
+  const fits=(W,cs2,dd,r)=>cs2.every(([a,b])=>{const dp=dd+a,row=r+b;return row>=0&&row<9&&dp>=0&&(dp>=W.D||!W.g[dp*9+row]);});
+  const spawn=W=>{const ty=(Math.random()*7)|0;let best=null,cs2=SH[ty];
+    for(let k=0;k<4;k++){const hb=Math.max(...cs2.map(v=>v[1]));
+      for(let r=0;r+hb<9;r++){let dd=W.D+3;while(fits(W,cs2,dd-1,r))dd--;
+        const keys=new Set(cs2.map(([a,b])=>(dd+a)*9+r+b));let s=Math.random()*3;
+        cs2.forEach(([a,b])=>{const dp=dd+a,row=r+b;s+=dp;if(dp>0&&!W.g[(dp-1)*9+row]&&!keys.has((dp-1)*9+row))s+=7;});
+        new Set(cs2.map(v=>dd+v[0])).forEach(dp=>{let full=true;for(let row=0;row<9;row++)if(!W.g[dp*9+row]&&!keys.has(dp*9+row)){full=false;break;}if(full)s-=30;});
+        if(!best||s<best.s)best={s,cs:cs2,r,land:dd};}
+      cs2=rot(cs2);}
+    W.pc={cs:best.cs,r:best.r,dd:W.D+3,land:best.land,c:ty};};
+  const lock=W=>{const p=W.pc;let top=0;p.cs.forEach(([a,b])=>{const dp=p.dd+a;top=Math.max(top,dp);if(dp<W.D)W.g[dp*9+p.r+b]=p.c+1;});W.pc=null;W.set.clear();W.acc=0;
+    const full=[];for(let dp=0;dp<W.D;dp++){let f=true;for(let row=0;row<9;row++)if(!W.g[dp*9+row]){f=false;break;}if(f)full.push(dp);}
+    if(full.length)W.clr={cols:new Set(full),t:0};else if(top>=W.D-5)W.over=0;};
+  const collapse=W=>{const ng=new Int8Array(W.D*9);let o=0;for(let dp=0;dp<W.D;dp++){if(W.clr.cols.has(dp))continue;for(let row=0;row<9;row++)ng[o*9+row]=W.g[dp*9+row];o++;}W.g=ng;W.clr=null;};
+  return (b,t,dt)=>{
+    WS.forEach(W=>{
+      if(W.over>=0){W.over+=dt;if(W.over>.9){W.g.fill(0);W.over=-1;}return;}
+      if(W.clr){W.clr.t+=dt;if(W.clr.t>.45)collapse(W);return;}
+      if(!W.pc)spawn(W);
+      W.acc+=dt;while(W.pc&&W.acc>.022){W.acc-=.022;if(W.pc.dd>W.pc.land)W.pc.dd--;else lock(W);}
+      if(W.pc){W.set.clear();W.pc.cs.forEach(([a,bb])=>W.set.add((W.pc.dd+a)*9+W.pc.r+bb));}
+    });
+    for(let i=0;i<N;i++){const d=L[i],W=WS[d.W]||WS[0],key=d.DP*9+d.r,v=W.g[key];let c=BG;
+      if(W.pc&&W.set.has(key))c=CL[W.pc.c];
+      else if(v){c=CL[v-1].map(x=>x*.72);if(W.clr&&W.clr.cols.has(d.DP)&&((W.clr.t*14)|0)%2===0)c=[1,1,1];if(W.over>=0&&d.DP>=W.D*(1-W.over/.9))c=BG;}
+      put(b,i,c);}
+  };}},
+{n:'Ninja chakra',make:()=>(b,t)=>{
+  const C=8,hs=(i,n)=>{const s=Math.sin(i*12.9898+n*78.233)*43758.5453;return s-Math.floor(s);};
+  for(let i=0;i<N;i++){
+    const d=L[i],p=P[d.pi];let dx=d.x-(p.x0+p.x1)/2;const dy=d.y-PH/2;if(mapping!=='whole'&&p.side==='R')dx=-dx;
+    const r=Math.hypot(dx,dy),a=Math.atan2(dy,dx),lt=((t-(mapping==='whole'?d.pi*.25:0))%C+C)%C;let c;
+    if(lt<3){const v=Math.max(0,Math.cos(2*a+r*.035-lt*5))**3,e=hs(i,(lt*10)|0)>.97?.8:0;c=[Math.min(1,v+e),.42*v+.25*e,0];}
+    else if(lt<5.6){const k=(lt-3)/2.6,R=18+k*50,bgv=Math.max(0,Math.cos(2*a+r*.035-lt*5))**3*(1-k);
+      if(r<R){const core=1-r/R,sw=.55+.45*Math.cos(3*a-r*.07-lt*14),v=sw*(.35+.65*core)*(.4+.6*k);c=[v*(.25+.75*core*core),v*(.55+.45*core),v];}
+      else{const h=Math.exp(-(r-R)/14)*.35*k;c=[bgv+h*.2,.42*bgv+h*.5,h];}}
+    else if(lt<6.6){const k=lt-5.6,Rr=68+k*300,ring=Math.exp(-(((r-Rr)/26)**2)),af=r<Rr?(1-k)*.55*(.6+.4*hs(i,(lt*20)|0)):0;c=[Math.min(1,ring*.7+af),Math.min(1,ring*.85+af*.4),ring];}
+    else{const k=(lt-6.6)/1.4,e=hs(i,(lt*12)|0),v=e>.82?(1-k)*(e-.82)/.18:0;c=[v,v*.4,0];}
+    put(b,i,c);
+  }}},
+{n:'Corridor shooter',make:()=>{
+  const MAP=['111111111111','1..........1','1.222..333.1','1.2......3.1','1.2.4444.3.1','1...4..4...1','1...4..4...1','1.3.4444.2.1','1.3......2.1','1.333..222.1','1..........1','111111111111'];
+  const WC={1:[.35,.38,.55],2:[.62,.3,.12],3:[.15,.55,.38],4:[.7,.12,.1]},CN=[[1.5,1.5],[10.5,1.5],[10.5,10.5],[1.5,10.5]],FOV=1.9;
+  const at=s=>{s=((s%36)+36)%36;const g=(s/9)|0,f=(s%9)/9,A=CN[g],B=CN[(g+1)%4];return [A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f];};
+  const cast=(px,py,ang)=>{const dx=Math.cos(ang),dy=Math.sin(ang),ddx=Math.abs(1/dx),ddy=Math.abs(1/dy);let mx=Math.floor(px),my=Math.floor(py),sx=dx<0?-1:1,sy=dy<0?-1:1,tx=dx<0?(px-mx)*ddx:(mx+1-px)*ddx,ty=dy<0?(py-my)*ddy:(my+1-py)*ddy,side=0;
+    for(let n=0;n<48;n++){if(tx<ty){tx+=ddx;mx+=sx;side=0;}else{ty+=ddy;my+=sy;side=1;}const ch=MAP[my]&&MAP[my][mx];if(ch&&ch!=='.'){const dist=side?ty-ddy:tx-ddx,hit=side?px+dist*dx:py+dist*dy;return {dist,side,ch,u:hit-Math.floor(hit)};}}
+    return {dist:20,side:0,ch:'1',u:0};};
+  const rel=(f,px,py,a)=>{const r=Math.atan2(f.y-py,f.x-px)-a;return Math.atan2(Math.sin(r),Math.cos(r));};
+  const foes=[7,16,27].map(s=>{const q=at(s);return {x:q[0],y:q[1],alive:true,dt:-9};}),rays=new Map();
+  let s=0,cool=0,fl=-9;
+  return (b,t,dt)=>{
+    s+=dt*1.8;const [px,py]=at(s),q=at(s+1.4),a=Math.atan2(q[1]-py,q[0]-px);cool-=dt;
+    for(const f of foes){
+      if(!f.alive&&t-f.dt>4){const q2=at(s+12+Math.random()*10);f.x=q2[0];f.y=q2[1];f.alive=true;}
+      if(f.alive&&cool<=0){const rr=rel(f,px,py,a),dd=Math.hypot(f.x-px,f.y-py);if(Math.abs(rr)<.12&&dd<7&&dd>.6&&cast(px,py,a+rr).dist>dd){cool=.6;fl=t;f.alive=false;f.dt=t;}}
+    }
+    rays.clear();const flash=t-fl<.12;
+    for(let i=0;i<N;i++){
+      const d=L[i],W=d.FW,key=W*1000+d.FX;let R=rays.get(key);
+      if(!R){const off=((d.FX+.5)/W-.5)*FOV,h=cast(px,py,a+off);R={perp:Math.max(.05,h.dist*Math.cos(off)),side:h.side,ch:h.ch,u:h.u,sp:null};
+        for(const f of foes){if(!f.alive&&t-f.dt>.45)continue;const rr=rel(f,px,py,a),dd=Math.hypot(f.x-px,f.y-py),fp=dd*Math.cos(rr),hw=Math.atan(.32/Math.max(dd,.1));
+          if(fp<.35||fp>=R.perp||Math.abs(off-rr)>hw)continue;if(!R.sp||fp<R.sp.fp)R.sp={fp,f,cx:(off-rr)/hw};}
+        rays.set(key,R);}
+      const r=d.r,hh=3.3/R.perp;let c;
+      if(Math.abs(r-4)<=hh){const sh=Math.max(.12,1-R.perp/9)*(R.side?.72:1)*((R.u*4%1)<.12?.55:1);c=(WC[R.ch]||WC[1]).map(v=>v*sh);}
+      else if(r<4)c=[.02,.02,.04];else{const k=(r-4)/4;c=[.02+.12*k,.015+.08*k,.01+.06*k];}
+      if(R.sp){const fp=R.sp.fp,fl2=4+3.3/fp,top=fl2-4.75/fp;if(r>=top-.5&&r<=fl2+.5){const f=R.sp.f;if(!f.alive){const k2=1-(t-f.dt)/.45;c=[k2,k2*.9,k2*.6];}else{const sh2=Math.max(.3,1-fp/9);c=r<top+(fl2-top)*.4&&Math.abs(R.sp.cx)<.4?[1,.1,.05]:[.35*sh2,.85*sh2,.2*sh2];}}}
+      const gc=Math.abs(d.FX+.5-W/2);
+      if(r>=7&&gc<2.2)c=[.32,.33,.38];
+      if(flash)c=r>=5&&r<=6&&gc<1.6?[1,.9,.5]:c.map(v=>Math.min(1,v+.12));
+      put(b,i,c);
+    }
+  };}},
+{n:'Drive sim',make:()=>{const F=mkFire(),wv=[];let lp=DRV.popN;return (b,t,dt)=>{
+  const I=Math.max(0,Math.min(1,(DRV.rpm-RED)/(LIM-RED)));F.step(dt,I);
+  if(DRV.popN!==lp){lp=DRV.popN;wv.push(t);}while(wv.length&&t-wv[0]>.4)wv.shift();
+  const bl=DRV.blinkT%.75,bon=bl<.5,bsp=bl/.3;
+  for(let i=0;i<N;i++){const d=L[i],p=P[d.pi],inner=d.pi===1||d.pi===2,sig=DRV.hazard||(p.side==='L'?DRV.left:DRV.right),mid=d.sec===1;let c=[0,0,0];
+    if(DRV.lights&&!mid&&(DRV.lightT>.9||d.PM<=DRV.lightT/.6))c=[.24,0,0];
+    if(DRV.brake&&(!mid||(!sig&&!(DRV.rev&&inner))))c=[1,0,0];
+    if(DRV.rev&&inner&&mid&&!sig)c=[1,1,1];
+    if(sig&&mid)c=bon&&d.PM<=bsp?[1,.5,0]:[0,0,0];
+    const h=F.get(d);if(h>.01){const f=fireCol(h,I,d.r);c=addC(c,f[0],f[1],f[2]);}
+    for(const w of wv){const a=(t-w)/.4,g=1-Math.abs(d.PM-a)/.12;if(g>0){const k=g*(1-a);c=addC(c,k,k*.55,k*.12);}}
+    if(DRV.pop>.02&&I>0){const k=DRV.pop*.2;c=addC(c,k,k*.7,k*.2);}
+    put(b,i,c);}};}},
+{n:'Fire breath',make:()=>{const F=mkFire(),wv=[];let lp=DRV.popN;return (b,t,dt)=>{
+  const I=fireI();F.step(dt,I);
+  if(DRV.popN!==lp){lp=DRV.popN;wv.push(t);}while(wv.length&&t-wv[0]>.4)wv.shift();
+  for(let i=0;i<N;i++){const d=L[i];let c=fireCol(F.get(d),I,d.r);
+    if(d.r===8)c=[Math.max(c[0],.03),Math.max(c[1],.05),Math.max(c[2],.2*(1-I))];
+    for(const w of wv){const a=(t-w)/.4,g=1-Math.abs(d.PM-a)/.12;if(g>0){const k=g*(1-a);c=addC(c,k,k*.55,k*.12);}}
+    if(DRV.pop>.02){const k=DRV.pop*.2;c=addC(c,k,k*.7,k*.2);}
+    put(b,i,c);}};}}
+];
+const NM=MODES.length;   // 18 show modes; 16 and 17 have the gas pedal
+
+// Stand-ins for the wiring tests, so the render shows roughly what the car is doing
+const PASS=[[1,0,0],[0,1,0],[0,0,1],[1,1,1]];
+const TSIM={
+  off:()=>b=>b.fill(0),
+  solid:()=>b=>{for(let i=0;i<N;i++)put(b,i,custom);},
+  solids:()=>(b,t)=>{const c=PASS[((t/1.2)|0)%4];for(let i=0;i<N;i++)put(b,i,c);},
+  order:()=>b=>{for(let i=0;i<N;i++)put(b,i,PASS[L[i].pi]);},
+  ramp:()=>(b,t)=>{const v=(1-Math.cos(t*1.2))/2;for(let i=0;i<N;i++)put(b,i,[v,v,v]);},
+  signal:()=>b=>{for(let i=0;i<N;i++)put(b,i,hsv(L[i].di*.013,1,1));},
+  rainbow:()=>MODES[0].make(),
+  wire:()=>(b,t)=>{const h=(t*45)%282;for(let i=0;i<N;i++){const g=h-L[i].di;put(b,i,g>=0&&g<8?hsv(L[i].di*.013,1,(1-g/8)**1.5):BLACK);}}
+};
+const TESTS=["Off","Colour order","Solid colours","Walk","Fill","Markers","Brightness ramp","Signal check","Rainbow","Burn-in","Single LED","Range","Custom colour","Layout check","Show mode"];
+const TKEY={0:'off',1:'order',2:'solids',3:'wire',4:'wire',5:'wire',6:'ramp',7:'signal',8:'rainbow',9:'solids',10:'wire',11:'wire',12:'solid',13:'wire'};
+let custom=[1,.2,.15];
+
+// ================= state, Bluetooth and demo =================
+const $=id=>document.getElementById(id);
+const NUS="6e400001-b5a3-f393-e0a9-e50e24dcca9e",NUS_RX="6e400002-b5a3-f393-e0a9-e50e24dcca9e",NUS_TX="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const HAS_BT=!!(navigator.bluetooth&&navigator.bluetooth.requestDevice);
+let names=MODES.map(m=>m.n),inter=names.map((n,i)=>i>=16);
+let st={show:1,mode:3,test:14,paused:0,auto:1,map:0,speed:100,bright:255,limit:0,line:0,order:"rgb",ma:0,fps:0,rpm:700,thr:0,pedal:0,lights:1,brake:0,left:0,right:0,hazard:0,rev:0,freezes:0,brownout:0,hold:0,fpscap:60};
+let online=false,ever=false,device=null,rx=null,inbox="",chain=Promise.resolve(),reT=0,manualOff=false,lastShow=3,stAt=0;
+const enc=new TextEncoder(),dec=new TextDecoder();
+const pend={};                       // keys changed here, kept until the ESP32 agrees (or 1 s passes)
+
+async function connect(){
+  if(!HAS_BT){$('note').hidden=false;return;}
+  if(online){manualOff=true;try{device.gatt.disconnect();}catch(e){}return;}
+  const b=$('connect');
+  try{
+    b.disabled=true;$('linkTxt').textContent='Looking…';manualOff=false;
+    if(!device){device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'LS400'},{services:[NUS]}],optionalServices:[NUS]});device.addEventListener('gattserverdisconnected',onDrop);}
+    await linkUp();
+  }catch(e){if(e&&e.name==='SecurityError'){$('note').hidden=false;setLink(false);}else setLink(false,e&&e.name==='NotFoundError'?'No light picked':'Could not connect');}
+  finally{b.disabled=false;}
+}
+async function linkUp(){
+  setLink(false,'Connecting…');
+  const server=await device.gatt.connect(),svc=await server.getPrimaryService(NUS);
+  rx=await svc.getCharacteristic(NUS_RX);const tx=await svc.getCharacteristic(NUS_TX);
+  inbox="";tx.addEventListener('characteristicvaluechanged',onData);await tx.startNotifications();
+  setLink(true);send('json');wake();
+}
+function onDrop(){
+  rx=null;setLink(false,manualOff?'Disconnected':'Reconnecting…');
+  clearTimeout(reT);if(manualOff)return;
+  reT=setTimeout(async()=>{try{await linkUp();}catch(e){onDrop();}},1500);
+}
+function onData(e){
+  inbox+=dec.decode(e.target.value);let k;
+  while((k=inbox.indexOf('\n'))>=0){
+    const line=inbox.slice(0,k).trim();inbox=inbox.slice(k+1);if(!line)continue;
+    try{
+      if(line[0]==='{')merge(JSON.parse(line));
+      else if(line[0]==='['){const m=JSON.parse(line);names=m.map(x=>String(x.n));inter=m.map(x=>!!x.i);buildRail();}
+    }catch(err){}
+  }
+  if(inbox.length>4000)inbox='';
+}
+function merge(s){
+  const now=Date.now();
+  for(const k in s){if(pend[k]&&now-pend[k].t<1000&&s[k]!==pend[k].v)continue;delete pend[k];st[k]=s[k];}
+  stAt=now;dirtyUI=true;
+}
+function send(text,raw){
+  if(!online||!rx)return;
+  const data=enc.encode(raw?text:text+'\n');
+  chain=chain.then(()=>rx.writeValueWithoutResponse?rx.writeValueWithoutResponse(data):rx.writeValue(data)).catch(()=>{});
+}
+// Every control goes through here: update the page at once, then tell the ESP32
+function cmd(c){
+  const before=Object.assign({},st);local(c);
+  if(online){for(const k in st)if(st[k]!==before[k])pend[k]={v:st[k],t:Date.now()};send(c);}
+  dirtyUI=true;
+}
+function local(c){
+  const s=st,a=c.trim().toLowerCase().split(/\s+/),n=+a[1];
+  switch(a[0]){
+    case 'f':s.show=1;s.test=14;s.paused=0;s.hold=0;s.mode=a.length>1?n:(s.mode+1)%NM;break;
+    case 'a':s.auto^=1;break;
+    case '.':s.paused^=1;break;
+    case 'x':s.show=0;s.test=0;break;
+    case 'c':s.show=0;s.test=13;break;
+    case 'e':s.map={w:0,m:1,p:2}[a[1]]??s.map;break;
+    case 'v':s.speed=n;break;
+    case 'b':s.bright=n;break;
+    case 'l':s.line=n;break;
+    case 'o':s.order=a[1];break;
+    case 'm':s.limit=n;break;
+    case 's':s.show=0;s.test=12;custom=[+a[1]/255,+a[2]/255,+a[3]/255];break;
+    case 'gas':s.thr=a.length>1?n:0;break;
+    case 'left':s.left^=1;if(s.left)s.right=0;break;
+    case 'right':s.right^=1;if(s.right)s.left=0;break;
+    case 'hazard':case 'brake':case 'lights':s[a[0]]^=1;break;
+    case 'reverse':s.rev^=1;break;
+    case 'hold':s.hold=1;break;
+    case 'go':s.hold=0;break;
+    case 'fps':s.fpscap=n;break;
+    default:if(/^\d$/.test(a[0])){s.show=0;s.test=+a[0];}
+  }
+}
+function setLink(v,msg){
+  online=v;if(v)ever=true;
+  $('dot').classList.toggle('ok',v);
+  $('linkTxt').textContent=v?'Connected':(msg||'Preview');
+  const b=$('connect');b.textContent=v?'Disconnect':'Connect';b.classList.toggle('off',v);
+  dirtyUI=true;
+}
+
+// ================= UI =================
+let dirtyUI=true;
+const flatPos=new Int32Array(N);  // where each LED sits in the flat dot-matrix strips
+const FW=405,FH=33;
+L.forEach((d,i)=>{const fx=Math.round((d.x-minX)/PITCH-.5),fy=d.r+((d.r/3)|0);flatPos[i]=(fy*3)*FW+fx*3;});
+const flatBG=new Uint32Array(FW*FH);
+{const hous=0xff1d1120,none=0xff0b0610;flatBG.fill(none);P.forEach(p=>{const a=Math.round((p.x0-minX)/PITCH-.5)*3-1,b=Math.round((p.x1-minX)/PITCH-.5)*3;for(let y=0;y<FH;y++)for(let x=Math.max(0,a);x<Math.min(FW,b);x++)flatBG[y*FW+x]=hous;});}
+const gm=v=>v<=0?0:v>=1?255:Math.round(255*Math.pow(v,.55));
+function drawFlat(ctx,img,u32,buf,k){
+  u32.set(flatBG);
+  for(let i=0;i<N;i++){
+    const r=gm(buf[i*3]*k),g=gm(buf[i*3+1]*k),b=gm(buf[i*3+2]*k),px=Math.max(r,g,b)<10?0xff2a2030:(0xff000000|(b<<16)|(g<<8)|r),o=flatPos[i];
+    u32[o]=px;u32[o+1]=px;u32[o+FW]=px;u32[o+FW+1]=px;
+  }
+  ctx.putImageData(img,0,0);
+}
+function flatCanvas(cv){const ctx=cv.getContext('2d'),img=ctx.createImageData(FW,FH);return {ctx,img,u32:new Uint32Array(img.data.buffer)};}
+
+// mode cards with live previews
+const rail=$('rail');let cards=[];
+function buildRail(){
+  io.disconnect();rail.innerHTML=names.map((n,i)=>`<button class="card" type="button" data-i="${i}" aria-pressed="false"><canvas width="${FW}" height="${FH}" aria-hidden="true"></canvas><span><i>${i}</i><b></b>${inter[i]?'<em>Gas pedal</em>':''}</span></button>`).join('');
+  cards=[...rail.querySelectorAll('.card')].map((el,i)=>{el.querySelector('b').textContent=names[i];el.querySelector('b').style.fontWeight='500';
+    const f=flatCanvas(el.querySelector('canvas')),buf=new Float32Array(N*3),c={el,f,buf,i,vis:false,sim:i<NM?MODES[i].make():TSIM.off(),t:0};
+    for(let k=0;k<40;k++){c.t+=1/12;c.sim(buf,c.t,1/12);}drawFlat(f.ctx,f.img,f.u32,buf,1);return c;});
+  cards.forEach(c=>io.observe(c.el));dirtyUI=true;
+}
+const io=window.__io=new IntersectionObserver(es=>es.forEach(e=>{const c=cards.find(c=>c.el===e.target);if(c)c.vis=e.isIntersecting;}),{rootMargin:'40px'});
+rail.addEventListener('click',e=>{const b=e.target.closest('.card');if(!b)return;cmd('f '+b.dataset.i);if(inter[+b.dataset.i])showCluster();});
+function showCluster(){if(innerWidth>=980)return;const d=$('drive').querySelector('.clu'),top=d.getBoundingClientRect().top+scrollY-$('stage').offsetHeight+4;scrollTo({top,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}
+$('railL').addEventListener('click',()=>rail.scrollBy({left:-rail.clientWidth*.85,behavior:'smooth'}));
+$('railR').addEventListener('click',()=>rail.scrollBy({left:rail.clientWidth*.85,behavior:'smooth'}));
+rail.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();rail.scrollBy({left:(e.key==='ArrowRight'?1:-1)*rail.clientWidth*.85,behavior:'smooth'});}});
+
+// transport
+const showMode=()=>st.show&&!st.hold;
+const nextMode=d=>{let m=(st.show?st.mode:lastShow);m=((m+d)%NM+NM)%NM;cmd('f '+m);};
+$('prev').addEventListener('click',()=>nextMode(-1));
+$('next').addEventListener('click',()=>nextMode(1));
+$('pause').addEventListener('click',()=>cmd('.'));
+$('auto').addEventListener('click',()=>cmd('a'));
+$('off').addEventListener('click',()=>{if(st.show||st.test)cmd('x');else cmd('f '+lastShow);});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b&&!b.closest('.rail')){cmd(b.dataset.c);if(b.closest('.wake'))requestAnimationFrame(showCluster);}});
+
+// sliders: move live, sending at most every 150 ms
+function slider(id,out,fmt,toCmd,key){
+  const s=$(id);let at=0,later=0;
+  const paint=()=>{s.style.setProperty('--p',((s.value-s.min)/(s.max-s.min)*100)+'%');$(out).textContent=fmt(s.value);};
+  s.addEventListener('input',()=>{paint();held[key]=Date.now();clearTimeout(later);const w=150-(Date.now()-at);
+    if(w<=0){at=Date.now();cmd(toCmd(s.value));}else later=setTimeout(()=>{at=Date.now();cmd(toCmd(s.value));},w);});
+  s.addEventListener('change',()=>{held[key]=Date.now();clearTimeout(later);cmd(toCmd(s.value));});
+  return v=>{if(Date.now()-(held[key]||0)<1500)return;s.value=v;paint();};
+}
+const held={};
+const setBri=slider('bri','briO',v=>v,v=>'b '+v,'bright');
+const setSpd=slider('spd','spdO',v=>v+'%',v=>'v '+v,'speed');
+const setThr=slider('thr','thrO',v=>v+'%',v=>'gas '+v,'thr');
+$('sws').addEventListener('click',e=>{const b=e.target.closest('.swc');if(b)cmd('s '+b.dataset.rgb);});
+$('anyc').addEventListener('change',e=>{const h=e.target.value;cmd('s '+parseInt(h.slice(1,3),16)+' '+parseInt(h.slice(3,5),16)+' '+parseInt(h.slice(5,7),16));});
+$('order').addEventListener('change',e=>cmd('o '+e.target.value));
+$('fpsS').addEventListener('change',e=>cmd('fps '+e.target.value));
+$('cmdF').addEventListener('submit',e=>{e.preventDefault();const t=$('cmdT').value.trim();if(t){cmd(t);$('cmdT').value='';}});
+$('connect').addEventListener('click',connect);
+$('noteOk').addEventListener('click',()=>{$('note').hidden=true;});
+$('tests').innerHTML=[['c','Layout check']].concat([1,2,3,4,5,6,7,8,9].map(i=>[String(i),i+'  '+TESTS[i]])).map(([c,t])=>`<button class="btn" type="button" data-c="${c}" aria-pressed="false">${t}</button>`).join('');
+
+// 3D-view settings (render only)
+let lens='clear',path=false,animate=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('lens').addEventListener('click',e=>{const b=e.target.closest('[data-lens]');if(!b)return;lens=b.dataset.lens;$('lens').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));LS.r3&&LS.r3.lens(lens);});
+$('path').addEventListener('click',e=>{path=!path;e.currentTarget.setAttribute('aria-pressed',String(path));LS.r3&&LS.r3.path(path);});
+$('anim').addEventListener('click',e=>{animate=!animate;e.currentTarget.setAttribute('aria-pressed',String(animate));});
+$('anim').setAttribute('aria-pressed',String(animate));
+$('view').addEventListener('click',()=>{if(LS.r3)$('view').textContent='View: '+LS.r3.nextView();});
+
+// ================= drive: gauge, pedal, keys =================
+const SVGNS='http://www.w3.org/2000/svg',GX=160,GY=150,GR=118;
+const gAng=r=>150+Math.min(8400,Math.max(0,r))/8000*240;
+{
+  const g=$('gauge');let s='';
+  const pt=(r,rad)=>{const a=gAng(r)*Math.PI/180;return [GX+Math.cos(a)*rad,GY+Math.sin(a)*rad];};
+  const a0=pt(6000,GR+5),a1=pt(8000,GR+5);
+  s+=`<path d="M${a0[0].toFixed(1)} ${a0[1].toFixed(1)} A${GR+5} ${GR+5} 0 0 1 ${a1[0].toFixed(1)} ${a1[1].toFixed(1)}" fill="none" stroke="#ff3527" stroke-width="7" opacity=".85"/>`;
+  for(let r=0;r<=8000;r+=250){const big=r%1000===0,mid=r%500===0,len=big?15:mid?10:6,[x1,y1]=pt(r,GR),[x2,y2]=pt(r,GR-len);
+    s+=`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${r>=6000?'#ff5a4c':'#72e6d6'}" stroke-width="${big?3:mid?2:1.4}" stroke-linecap="round"/>`;
+    if(big){const [tx,ty]=pt(r,GR-32);s+=`<text x="${tx.toFixed(1)}" y="${(ty+7).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="500" fill="${r>=6000?'#ff5a4c':'#72e6d6'}">${r/1000}</text>`;}
+  }
+  s+=`<text x="${GX}" y="${GY-40}" text-anchor="middle" font-size="13" fill="#72e6d6" opacity=".8">×1000 r/min</text>`;
+  s+=`<text x="${GX}" y="${GY+62}" text-anchor="middle" font-size="24" fill="#f3edf5"><tspan id="rpmT" style="font-stretch:125%">700</tspan><tspan font-size="14" fill="#b9abc4" dx="6">rpm</tspan></text>`;
+  s+=`<g id="needle" transform="rotate(${gAng(0)} ${GX} ${GY})"><line x1="${GX-16}" y1="${GY}" x2="${GX+GR-6}" y2="${GY}" stroke="#ff5b2e" stroke-width="11" stroke-linecap="round" opacity=".16"/><line x1="${GX-16}" y1="${GY}" x2="${GX+GR-6}" y2="${GY}" stroke="#ff6a3a" stroke-width="3.5" stroke-linecap="round"/></g>`;
+  s+=`<circle cx="${GX}" cy="${GY}" r="13" fill="#0b0710" stroke="#3a2a4a" stroke-width="2"/>`;
+  g.innerHTML=s;
+}
+const needle=$('needle'),rpmT=$('rpmT');
+let ndl=0,sweep=-1,pedalDown=false;
+function wake(){if(!matchMedia('(prefers-reduced-motion: reduce)').matches)sweep=0;}
+const gas=$('gas');
+function pedal(v){
+  if(v===pedalDown)return;pedalDown=v;gas.classList.toggle('on',v);
+  if(online)send(v?'!B41':'!B40',true);
+  snd.kick(v);
+}
+gas.addEventListener('pointerdown',e=>{e.preventDefault();try{gas.setPointerCapture(e.pointerId);}catch(_){}pedal(true);});
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])gas.addEventListener(ev,()=>pedal(false));
+gas.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pedal(false);});
+addEventListener('keydown',e=>{
+  if(e.target.matches('input,textarea,select'))return;
+  const drive=showMode()&&inter[st.mode];
+  if(drive&&e.key==='ArrowUp'){e.preventDefault();pedal(true);return;}
+  if(e.repeat)return;
+  if(drive&&e.key==='ArrowLeft'){e.preventDefault();cmd('left');}
+  else if(drive&&e.key==='ArrowRight'){e.preventDefault();cmd('right');}
+  else if(drive&&e.key==='ArrowDown'){e.preventDefault();cmd('brake');}
+  else if(e.key==='n')nextMode(1);
+  else if(e.key===' '&&e.target===document.body){e.preventDefault();cmd('.');}
+});
+addEventListener('keyup',e=>{if(e.key==='ArrowUp')pedal(false);});
+
+// ================= engine sound: a small V8 synth that follows the rpm =================
+const snd={ac:null,on:false,
+  start(){
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;
+    if(!this.ac){
+      const ac=this.ac=new AC(),m=this.m=ac.createGain();m.gain.value=0;
+      const lp=this.lp=ac.createBiquadFilter();lp.type='lowpass';lp.Q.value=4;
+      const sh=ac.createWaveShaper(),cu=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;cu[i]=Math.tanh(x*2.6);}sh.curve=cu;
+      const o1=this.o1=ac.createOscillator();o1.type='sawtooth';
+      const o2=this.o2=ac.createOscillator();o2.type='square';
+      const g1=ac.createGain();g1.gain.value=.5;const g2=ac.createGain();g2.gain.value=.35;
+      const nb=ac.createBuffer(1,ac.sampleRate,ac.sampleRate),nd=nb.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+      this.nb=nb;const ns=ac.createBufferSource();ns.buffer=nb;ns.loop=true;
+      const bp=this.bp=ac.createBiquadFilter();bp.type='bandpass';bp.Q.value=.8;const ng=this.ng=ac.createGain();ng.gain.value=.05;
+      o1.connect(g1).connect(sh);o2.connect(g2).connect(sh);ns.connect(bp).connect(ng).connect(sh);
+      sh.connect(lp).connect(m).connect(ac.destination);
+      o1.start();o2.start();ns.start();
+    }
+    this.ac.resume();return true;
+  },
+  set(on){this.on=on;if(on&&!this.start())this.on=false;},
+  update(rpm,thr,active){
+    if(!this.ac)return;const t=this.ac.currentTime,f=rpm/60*4,live=this.on&&active;
+    this.o1.frequency.setTargetAtTime(f,t,.015);this.o2.frequency.setTargetAtTime(f/2+Math.random()*3,t,.02);
+    this.lp.frequency.setTargetAtTime(260+thr*2600+rpm*.12,t,.03);this.bp.frequency.setTargetAtTime(500+rpm*.3,t,.05);
+    this.ng.gain.setTargetAtTime(.03+thr*.12,t,.05);
+    this.m.gain.setTargetAtTime(live?.05+.16*thr+rpm/LIM*.05:0,t,.06);
+  },
+  pop(){
+    if(!this.ac||!this.on)return;const ac=this.ac,t=ac.currentTime,s=ac.createBufferSource(),g=ac.createGain(),hp=ac.createBiquadFilter();
+    s.buffer=this.nb;hp.type='highpass';hp.frequency.value=700;g.gain.setValueAtTime(.55,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);
+    s.connect(hp).connect(g).connect(ac.destination);s.start(t,Math.random()*.5,.2);
+  },
+  kick(){}
+};
+$('snd').addEventListener('click',e=>{snd.set(!snd.on);e.currentTarget.setAttribute('aria-pressed',String(snd.on));});
+
+// ================= render the state into the page =================
+const press=(el,v)=>el.setAttribute('aria-pressed',String(!!v));
+function simKeyNow(){
+  if(st.hold)return 'off';
+  if(st.show)return Math.min(NM-1,Math.max(0,st.mode|0));
+  return TKEY[st.test]||'off';
+}
+function render(){
+  const sh=showMode(),drive=sh&&inter[st.mode];
+  if(st.show&&!st.hold)lastShow=st.mode;
+  const name=st.hold?'On hold':sh?(names[st.mode]||'Mode '+st.mode):st.test===0?'Lights off':(TESTS[st.test]||'Test');
+  if($('name').textContent!==name)$('name').textContent=name;
+  cards.forEach(c=>press(c.el,sh&&c.i===st.mode));
+  press($('pause'),st.paused);$('pause').setAttribute('aria-label',st.paused?'Play':'Pause');
+  press($('auto'),st.auto);press($('off'),!st.show&&!st.test&&!st.hold);
+  $('off').textContent=(!st.show&&!st.test)?'Lights on':'Lights off';
+  const dr=$('drive'),was=dr.dataset.on==='true';dr.dataset.on=String(!!drive);if(drive&&!was)wake();
+  press($('tl'),st.left);press($('tr'),st.right);press($('hz'),st.hazard);
+  press($('dl'),st.lights);press($('db'),st.brake);press($('dr'),st.rev);
+  setBri(st.bright);setSpd(st.speed);setThr(st.thr);
+  $('map').querySelectorAll('button').forEach((b,i)=>press(b,i===st.map));
+  $('lim').querySelectorAll('button').forEach(b=>press(b,+b.dataset.c.slice(2)===(+st.limit||0)));
+  $('lines').querySelectorAll('button').forEach((b,i)=>press(b,i===st.line));
+  $('tests').querySelectorAll('button').forEach(b=>{const c=b.dataset.c,t=c==='c'?13:+c;press(b,!st.show&&st.test===t);});
+  press($('holdB'),st.hold);
+  if(document.activeElement!==$('order'))$('order').value=st.order;
+  if(document.activeElement!==$('fpsS')){const o=[30,45,60,90].reduce((a,b)=>Math.abs(b-st.fpscap)<Math.abs(a-st.fpscap)?b:a);$('fpsS').value=String(o);}
+  const probs=[st.brownout&&'The board restarted after a power dip (brownout). Check the 5 V supply or set a current limit.',st.freezes&&`The lights froze and recovered ${st.freezes} time${st.freezes>1?'s':''} since power-up.`].filter(Boolean);
+  $('stat').textContent=online?(probs.join(' ')||'No problems reported.'):'Connect to see the board\'s status.';
+  dirtyUI=false;
+}
+function sub(amps){
+  let t;
+  if(online)t=`On the car, about <b>${(st.ma/1000).toFixed(1)} A</b> at <b>${(+st.fps|0)}</b> fps${st.limit?`, limited to ${(st.limit/1000).toFixed(0)} A`:''}`;
+  else t=`Preview, about <b>${amps.toFixed(1)} A</b> at this brightness. ${HAS_BT?'Connect to run it on the car.':'Open in Bluefy to connect.'}`;
+  if(st.paused&&st.show)t='Paused. '+t;
+  return t;
+}
+
+// ================= main loop =================
+const bufC=new Float32Array(N*3),bufP=new Float32Array(N*3),out=new Float32Array(N*3);
+let key=null,cur=null,prv=null,fade=1,lastPop=DRV.popN,frameN=0,miniT=0,subT=0,ampsS=0,demoT=0,prevMap=-1;
+const flatF=flatCanvas($('flat'));
+function setSim(k){
+  if(k===key)return;
+  if(cur){prv=cur;bufP.set(bufC);fade=0;}
+  key=k;cur={f:typeof k==='number'?MODES[k].make():TSIM[k](),t:0};
+}
+function syncDrive(){
+  for(const k of ['lights','brake','left','right','hazard','rev']){const v=!!st[k];if(v&&!DRV[k]){if(k==='lights')DRV.lightT=0;else if(k!=='brake'&&k!=='rev')DRV.blinkT=0;}DRV[k]=v;}
+  DRV.thr=(st.thr||0)/100;DRV.pedal=pedalDown||!!st.pedal;
+}
+let last=performance.now();
+function tick(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;frameN++;
+  if(st.map!==prevMap){prevMap=st.map;applyMapping(['whole','mirror','panel'][st.map]||'whole');key=null;prv=null;cards.forEach(c=>{c.sim=c.i<NM?MODES[c.i].make():TSIM.off();c.t=0;});}
+  setSim(simKeyNow());
+  syncDrive();driveStep(dt);
+  if(DRV.popN!==lastPop){lastPop=DRV.popN;snd.pop();}
+  // demo: auto-cycle like the sketch does, skipping the two drive modes
+  if(!online&&st.auto&&st.show&&!st.paused&&!st.hold&&!inter[st.mode]){demoT+=dt;if(demoT>=10){demoT=0;let m=st.mode;do{m=(m+1)%NM;}while(inter[m]);st.mode=m;dirtyUI=true;}}else demoT=0;
+  const sp=(st.speed||100)/100,run=animate&&!(st.paused&&st.show);
+  if(run){const d=dt*sp;cur.t+=d;cur.f(bufC,cur.t,d);if(prv){prv.t+=d;prv.f(bufP,prv.t,d);}}
+  else if(cur.t===0){for(let k=0;k<90;k++){cur.t+=1/30;cur.f(bufC,cur.t,1/30);}}
+  if(prv){fade=Math.min(1,fade+dt/.35);if(fade>=1)prv=null;}
+  const k=(st.bright??255)/255,lineSel=!st.show&&st.line?st.line-1:-1;let sum=0;
+  for(let i=0;i<N;i++){const m=lineSel>=0&&L[i].pi!==lineSel?0:k;for(let c=0;c<3;c++){const j=i*3+c;let v=prv?bufP[j]*(1-fade)+bufC[j]*fade:bufC[j];v=Math.min(1,Math.max(0,v))*m;out[j]=v;sum+=v;}}
+  ampsS+=(sum*.02-ampsS)*Math.min(1,dt*3);
+  // gauge
+  const drive=showMode()&&inter[st.mode];
+  let target=drive?DRV.rpm:0;
+  if(sweep>=0){sweep+=dt;const s=sweep;target=s<.55?8000*(s/.55):s<1.25?8000*(1-(s-.55)/.7)+(drive?DRV.rpm:0)*((s-.55)/.7):target;if(s>=1.25)sweep=-1;ndl=target;}
+  else ndl+=(target-ndl)*Math.min(1,dt*14);
+  needle.setAttribute('transform',`rotate(${gAng(ndl).toFixed(2)} ${GX} ${GY})`);
+  if(frameN%4===0)rpmT.textContent=(Math.round((drive?DRV.rpm:0)/10)*10).toLocaleString('en-US');
+  const bl=DRV.blinkT%.75<.5;$('tl').classList.toggle('lit',drive&&(DRV.left||DRV.hazard)&&bl);$('tr').classList.toggle('lit',drive&&(DRV.right||DRV.hazard)&&bl);$('hz').classList.toggle('lit',drive&&DRV.hazard);
+  snd.update(DRV.rpm,Math.max(DRV.thr,DRV.pedal?1:0),drive);
+  // mini previews at 12 fps, only the ones on screen
+  miniT+=dt;if(miniT>=1/12){const d=miniT;miniT=0;for(const c of cards){if(!c.vis||!animate)continue;c.t+=d;c.sim(c.buf,c.t,d);drawFlat(c.f.ctx,c.f.img,c.f.u32,c.buf,1);}}
+  // the car
+  if(LS.r3)LS.r3.render(out,dt,lens);else if(frameN%2===0)drawFlat(flatF.ctx,flatF.img,flatF.u32,out,1);
+  subT+=dt;if(subT>.3||dirtyUI){subT=0;const h=sub(ampsS);if($('sub').innerHTML!==h)$('sub').innerHTML=h;}
+  if(dirtyUI)render();
+  requestAnimationFrame(tick);
+}
+
+// shared with the 3D module
+const LS=window.LS={L,P,N,PITCH,PH,GAP,PLATE,EDGE,DRV,RED,LIM,
+  isDrive:()=>showMode()&&inter[st.mode],modeName:()=>$('name').textContent,
+  ready(){$('stage').classList.add('live');dirtyUI=true;},
+  fail(msg){$('load').textContent=msg;}
+};
+setTimeout(()=>{if(!LS.r3)$('load').textContent='The 3D car needs an internet connection the first time. The strip above is live.';},12000);
+
+// Bluefy can reconnect to a light it already knows, without the picker
+(async()=>{try{if(HAS_BT&&navigator.bluetooth.getDevices){const k=(await navigator.bluetooth.getDevices()).find(d=>(d.name||'').startsWith('LS400'));if(k){device=k;device.addEventListener('gattserverdisconnected',onDrop);await linkUp();}}}catch(e){}})();
+
+applyMapping('whole');prevMap=0;
+buildRail();setLink(false);render();
+requestAnimationFrame(tick);
+}
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+{
+const LS = window.LS;
+try { start(); } catch (e) { console.error(e); LS && LS.fail('The 3D view could not start on this device. The strip above is live.'); }
+
+function start() {
+const stage = document.getElementById('stage'), canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+RectAreaLightUniformsLib.init();
+
+const NIGHT = 0x0d0611;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(NIGHT);
+scene.fog = new THREE.FogExp2(NIGHT, 0.085);
+const pmrem = new THREE.PMREMGenerator(renderer);
+// a dark garage with long tube lights overhead: what the paint and glass reflect
+{
+  const g = new THREE.Scene();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(16, 6, 18), new THREE.MeshBasicMaterial({ color: 0x110a17, side: THREE.BackSide })); room.position.y = 3; g.add(room);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(7, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.16, 0.11, 0.22) })); glow.position.set(0, 5.95, -1); glow.rotation.x = Math.PI / 2; g.add(glow);
+  const tube = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.9, 4.4) });
+  for (const x of [-2.4, -0.8, 0.8, 2.4]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 4.2), tube); m.position.set(x, 5.4, -1.2); g.add(m); }
+  for (const z of [3.2, -5.6]) { const m = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.05, 0.09), tube); m.position.set(0, 5.4, z); g.add(m); }
+  const door = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.22, 0.12, 0.26) })); door.position.set(0, 1.6, 8.9); door.rotation.y = Math.PI; g.add(door);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(10, 0.5), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.12, 0.08, 0.16) })); side.position.set(7.9, 2.2, 0); side.rotation.y = -Math.PI / 2; g.add(side);
+  scene.environment = pmrem.fromScene(g, 0.02, 0.1, 40).texture;
+  scene.environmentIntensity = 1;
+}
+
+const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
+const controls = new OrbitControls(camera, canvas);
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.08, enablePan: false, minDistance: 0.45, maxDistance: 9,
+  minPolarAngle: 0.16 * Math.PI, maxPolarAngle: 0.497 * Math.PI, minAzimuthAngle: -1.45, maxAzimuthAngle: 1.45, rotateSpeed: 0.7 });
+
+// ---------- light the garage, faintly ----------
+scene.add(new THREE.HemisphereLight(0x7a56aa, 0x07030a, 1.1));
+// soft area lights: a light box over the car and a dim fill behind the camera (broad highlights, no glints)
+const box = new THREE.RectAreaLight(0xd8d0ff, 4.2, 0.7, 5.6); box.position.set(0, 3.1, -1.7); box.lookAt(0, 0, -1.7); scene.add(box);
+const fill = new THREE.RectAreaLight(0xb89ce0, 1.4, 4, 1.4); fill.position.set(0.8, 1.5, 3.6); fill.lookAt(0, 0.7, 0); scene.add(fill);
+
+// ---------- materials ----------
+const paint = new THREE.MeshPhysicalMaterial({ color: 0x3b1f5c, metalness: 0.4, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, vertexColors: true });
+const glass = new THREE.MeshPhysicalMaterial({ color: 0x010102, metalness: 0, roughness: 0.04, specularIntensity: 1, clearcoat: 0.6, vertexColors: true });
+const satin = new THREE.MeshStandardMaterial({ color: 0x0a090c, roughness: 0.55, metalness: 0.2 });
+const gloss = new THREE.MeshPhysicalMaterial({ color: 0x020203, roughness: 0.12, metalness: 0.3, clearcoat: 1 });
+const chrome = new THREE.MeshStandardMaterial({ color: 0x8e9098, metalness: 1, roughness: 0.32 });
+const pipe = new THREE.MeshStandardMaterial({ color: 0x3a3a40, metalness: 0.8, roughness: 0.5, side: THREE.DoubleSide });
+const rubber = new THREE.MeshStandardMaterial({ color: 0x0c0c0d, roughness: 0.92 });
+
+// ---------- a car body built from cross-sections ----------
+// ring(): one closed cross-section (x,y), the same number of points every time
+function ring(w, yb, yt, rb, rt, taper = 0, n = 6, bulge = 0) {
+  const h = Math.max(0.0005, yt - yb); rb = Math.min(rb, h / 2, w * 0.9); rt = Math.min(rt, h / 2, w * 0.9);
+  const half = [[0, yb], [(w - rb) / 2, yb], [w - rb, yb]];
+  for (let k = 1; k <= n; k++) { const a = -Math.PI / 2 + k / n * Math.PI / 2; half.push([w - rb + rb * Math.cos(a), yb + rb + rb * Math.sin(a)]); }
+  const s0 = yb + rb, s1 = yt - rt; half.push([w, s0 + (s1 - s0) / 3], [w, s0 + 2 * (s1 - s0) / 3], [w, s1]);
+  for (let k = 1; k <= n; k++) { const a = k / n * Math.PI / 2; half.push([w - rt + rt * Math.cos(a), yt - rt + rt * Math.sin(a)]); }
+  half.push([(w - rt) / 2, yt], [0, yt]);
+  if (taper) half.forEach(p => { p[0] *= 1 - taper * (p[1] - yb) / h; });
+  if (bulge) half.forEach(p => { p[0] *= 1 + bulge * Math.sin(Math.PI * Math.min(1, Math.max(0, (p[1] - yb) / h))); });
+  return half.concat(half.slice(1, -1).reverse().map(([x, y]) => [-x, y]));
+}
+function loft(zs, at, mat, { capStart = true, capEnd = true, ao = true } = {}) {
+  const rings = zs.map(z => ({ z, ...at(z) })), M = rings[0].pts.length;
+  const pos = [], col = [], idx = [];
+  const shade = (y, yb) => { if (!ao) return 1; const t = Math.min(1, Math.max(0, (y - yb) / 0.16)); return 0.06 + 0.94 * t * t * (3 - 2 * t); };
+  rings.forEach(R => R.pts.forEach(([x, y]) => { pos.push(x, y, R.z); const s = shade(y, R.yb); col.push(s, s, s); }));
+  for (let k = 0; k < rings.length - 1; k++) for (let j = 0; j < M; j++) {
+    const a = k * M + j, b = k * M + (j + 1) % M, c = (k + 1) * M + j, d = (k + 1) * M + (j + 1) % M;
+    idx.push(a, c, b, b, c, d);
+  }
+  const cap = (R, flip) => {
+    const base = pos.length / 3, cy = R.pts.reduce((s, p) => s + p[1], 0) / M;
+    pos.push(0, cy, R.z); col.push(1, 1, 1);
+    R.pts.forEach(([x, y]) => { pos.push(x, y, R.z); const s = shade(y, R.yb); col.push(s, s, s); });
+    for (let j = 0; j < M; j++) { const a = base + 1 + j, b = base + 1 + (j + 1) % M; flip ? idx.push(base, b, a) : idx.push(base, a, b); }
+  };
+  if (capStart) cap(rings[0], false);
+  if (capEnd) cap(rings[rings.length - 1], true);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
+}
+const steps = (...segs) => { const z = []; segs.forEach(([a, b, n]) => { for (let i = 0; i <= n; i++) z.push(+(a + (b - a) * i / n).toFixed(5)); }); return [...new Set(z)].sort((p, q) => q - p); };
+const arc = (r, d) => r - Math.sqrt(Math.max(0, r * r - (r - d) ** 2));   // how far a rounded edge pulls in
+
+const LEN = 4.95, XC = 0.75, RC = 0.16, YTOP = 0.885;   // rear face is flat to |x| = 0.75, then wraps round a 160 mm corner
+const WHEELS = [-1.18, -3.99];
+const car = new THREE.Group(); scene.add(car);
+car.add(loft(steps([0, -0.17, 16], [-0.17, -0.8, 6], [-0.8, -1.56, 22], [-1.56, -3.61, 10], [-3.61, -4.37, 22], [-4.37, -LEN, 16]), z => {
+  const d = -z, e = LEN - d;
+  let W = 0.91; if (d < RC) W = XC + Math.sqrt(RC * RC - (RC - d) ** 2); if (e < 0.5) W = Math.min(W, 0.41 + Math.sqrt(0.25 - (0.5 - e) ** 2));
+  let yt = 0.975; if (d > 3.35) yt -= (d - 3.35) / (LEN - 3.35) * 0.13;
+  if (d < 0.035) yt -= arc(0.035, d); if (e < 0.12) yt -= arc(0.12, e);
+  let yb = 0.33; if (d < 0.1) yb += arc(0.1, d); if (e < 0.25) yb += arc(0.25, e);
+  for (const zw of WHEELS) { const q = z - zw; if (Math.abs(q) < 0.37) yb = Math.max(yb, 0.33 + Math.sqrt(0.37 * 0.37 - q * q)); }
+  const f = Math.min(1, Math.max(0, (d - 0.25) / 0.45)), sm = f * f * (3 - 2 * f);
+  return { pts: ring(W, yb, yt, 0.08 + 0.04 * sm, 0.04 + 0.07 * sm, 0, 6, 0.014 * sm), yb };
+}, paint));
+// bumper, body colour, with a black rubbing strip
+car.add(loft(steps([0.055, -0.13, 14], [-0.13, -0.8, 5]), z => {
+  const d = 0.055 - z; let W = 0.925; if (d < 0.18) W = 0.745 + Math.sqrt(0.0324 - (0.18 - d) ** 2);
+  let yt = 0.6, yb = 0.31; if (d < 0.03) { const k = arc(0.03, d); yt -= k; yb += k; }
+  return { pts: ring(W, yb, yt, 0.07, 0.025), yb };
+}, paint, { capEnd: false }));
+car.add(loft(steps([0.063, -0.13, 14], [-0.13, -0.79, 5]), z => {
+  const d = 0.063 - z; let W = 0.933; if (d < 0.185) W = 0.748 + Math.sqrt(0.185 ** 2 - (0.185 - d) ** 2);
+  return { pts: ring(W, 0.462, 0.502, 0.016, 0.016), yb: 0.462 };
+}, satin, { capEnd: false, ao: false }));
+// cabin: rear window, roof, windscreen
+const roofY = d => d < 1.62 ? 0.985 + 0.415 * Math.sin(Math.min(1, (d - 0.8) / 0.82) * Math.PI / 2)
+  : d < 2.7 ? 1.4 + 0.015 * Math.sin((d - 1.62) / 1.08 * Math.PI) : 0.99 + 0.41 * Math.cos(Math.min(1, (d - 2.7) / 0.78) * Math.PI / 2);
+car.add(loft(steps([-0.81, -1.62, 18], [-1.62, -2.7, 8], [-2.7, -3.48, 16]), z => ({ pts: ring(0.745, 0.95, roofY(-z), 0, 0.13, 0.17), yb: 0.8 }), glass, { ao: true }));
+car.add(loft(steps([-1.6, -1.75, 6], [-1.75, -2.6, 8], [-2.6, -2.72, 6]), z => { const d = -z, y = roofY(d), e = Math.min(1, (d - 1.6) / 0.15, (2.72 - d) / 0.12); return { pts: ring(0.6, y - 0.045 * Math.max(0.08, e), y + 0.005, 0, 0.11), yb: y - 0.3 }; }, paint, { ao: false }));
+// wheels
+for (const zw of WHEELS) for (const s of [-1, 1]) {
+  const w = new THREE.Group(); w.position.set(s * 0.775, 0.33, zw);
+  const tyre = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.215, 40, 1), rubber); tyre.rotation.z = Math.PI / 2; w.add(tyre);
+  const rimM = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.02, 32), chrome); rimM.rotation.z = Math.PI / 2; rimM.position.x = s * 0.1; w.add(rimM);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.024, 24), satin); hub.rotation.z = Math.PI / 2; hub.position.x = s * 0.104; w.add(hub);
+  for (let k = 0; k < 7; k++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.15, 0.034), chrome); sp.position.x = s * 0.113; sp.rotation.x = k / 7 * Math.PI; w.add(sp); }
+  car.add(w);
+}
+// exhaust tips, tucked under the bumper
+const tips = [-0.56, 0.56].map(x => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.14, 20, 1, true), pipe); m.rotation.x = Math.PI / 2; m.position.set(x, 0.285, 0.0); car.add(m); return m; });
+
+// ---------- mapping the flat panel layout onto the rear, wrapping the outer panels round the corners ----------
+function rearPt(xmm, ymm, off) {
+  const x = xmm / 1000, y = YTOP - ymm / 1000, ax = Math.abs(x), s = Math.sign(x) || 1;
+  if (ax <= XC) return { p: new THREE.Vector3(x, y, off), n: new THREE.Vector3(0, 0, 1) };
+  const th = (ax - XC) / RC, nx = Math.sin(th), nz = Math.cos(th);
+  return { p: new THREE.Vector3(s * (XC + RC * nx + off * nx), y, -RC * (1 - nz) + off * nz), n: new THREE.Vector3(s * nx, 0, nz) };
+}
+function strip(x0, x1, y0, y1, off, uv) {
+  const nx = Math.max(2, Math.ceil((x1 - x0) / 6)), ny = 3, pos = [], uvs = [], idx = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const x = x0 + (x1 - x0) * i / nx, y = y0 + (y1 - y0) * j / ny, r = rearPt(x, y, off);
+    pos.push(r.p.x, r.p.y, r.p.z); const t = uv ? uv(x, y) : [i / nx, 1 - j / ny]; uvs.push(t[0], t[1]);
+  }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+const { L, P, N, PITCH, PH, GAP, EDGE } = LS;
+const rowY = r => PITCH / 2 + r * PITCH + GAP * ((r / 3) | 0);
+const rowOf = y => { if (y <= rowY(0)) return (y - rowY(0)) / PITCH; for (let r = 0; r < 8; r++) if (y <= rowY(r + 1)) return r + (y - rowY(r)) / (rowY(r + 1) - rowY(r)); return 8 + (y - rowY(8)) / PITCH; };
+const lights = new THREE.Group(); scene.add(lights);
+const glowTex = [], areas = [];
+P.forEach((p, pi) => {
+  const hx0 = pi === 0 ? -EDGE : p.x0 - 9, hx1 = pi === 3 ? EDGE : p.x1 + 9;
+  lights.add(new THREE.Mesh(strip(hx0, hx1, -10, PH + 10, 0.0012), gloss));
+  // glow: a low-res picture of the LEDs, smoothed, as light spreading in the housing
+  const w = p.cols, data = new Uint8Array(w * 9 * 4), tex = new THREE.DataTexture(data, w, 9);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  glowTex.push({ tex, data, w });
+  const gm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  lights.add(new THREE.Mesh(strip(hx0 + 4, hx1 - 4, -6, PH + 6, 0.0024, (x, y) => [((x - p.x0) / PITCH) / w, (rowOf(y) + 0.5) / 9]), gm));
+  // spill light from each panel onto the bumper and the floor
+  const c = rearPt((p.x0 + p.x1) / 2, PH / 2, 0.03), ra = new THREE.RectAreaLight(0x000000, 6, p.cols * PITCH / 1000 * (pi % 3 ? 1 : 0.7), PH / 1000);
+  ra.position.copy(c.p); ra.lookAt(c.p.clone().add(c.n)); scene.add(ra); areas.push(ra);
+});
+// RH inner: the trunk lock sits in a notch at the top of the panel
+{
+  const nx = P[2].x0 + 62, r = rearPt(nx, 3, 0.003);
+  const patch = new THREE.Mesh(new THREE.CircleGeometry(0.025, 28), paint); patch.position.copy(r.p); lights.add(patch);
+  const lock = new THREE.Mesh(new THREE.CylinderGeometry(0.0175, 0.0175, 0.012, 28), chrome); lock.rotation.x = Math.PI / 2; lock.position.copy(r.p).add(new THREE.Vector3(0, 0, 0.004)); lights.add(lock);
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.02, 0.002), satin); slot.position.copy(r.p).add(new THREE.Vector3(0, 0, 0.011)); lights.add(slot);
+}
+// licence plate, blank, in its recess between the inner panels, with a plate lamp
+{
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const x = cv.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, '#e9e6e0'); g.addColorStop(1, '#bdb8b0'); x.fillStyle = g; x.fillRect(0, 0, 512, 256);
+  x.strokeStyle = '#8d877f'; x.lineWidth = 10; x.strokeRect(14, 14, 484, 228);
+  x.fillStyle = '#7a746c'; for (const [a, b] of [[60, 40], [452, 40], [60, 216], [452, 216]]) { x.beginPath(); x.arc(a, b, 9, 0, 7); x.fill(); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const frame = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.185), satin); frame.position.set(0, YTOP - 0.082, 0.0015); lights.add(frame);
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.305, 0.152), new THREE.MeshStandardMaterial({ map: t, color: 0x8c8884, roughness: 0.75, metalness: 0.1 })); plate.position.set(0, YTOP - 0.082, 0.003); lights.add(plate);
+  const lamp = new THREE.PointLight(0xffe2b8, 0.012, 0.45, 2); lamp.position.set(0, YTOP + 0.02, 0.06); scene.add(lamp);
+}
+// the LEDs themselves
+const ledGeo = new THREE.CircleGeometry(0.0029, 10);
+const leds = new THREE.InstancedMesh(ledGeo, new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+const ledPos = [], ledN = [];
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), z = new THREE.Vector3(0, 0, 1), one = new THREE.Vector3(1, 1, 1);
+  L.forEach((d, i) => { const r = rearPt(d.x, d.y, 0.0034); ledPos.push(r.p); ledN.push(r.n); q.setFromUnitVectors(z, r.n); m.compose(r.p, q, one); leds.setMatrixAt(i, m); leds.setColorAt(i, new THREE.Color(0, 0, 0)); });
+  leds.instanceMatrix.needsUpdate = true;
+}
+lights.add(leds);
+// clear lens over it all: catches the garage in its reflection
+const lensMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.04, metalness: 0, clearcoat: 1, depthWrite: false });
+P.forEach((p, pi) => lights.add(new THREE.Mesh(strip(pi === 0 ? -EDGE : p.x0 - 9, pi === 3 ? EDGE : p.x1 + 9, -10, PH + 10, 0.0075), lensMat)));
+
+// data path: each panel's chain in wiring order, with pulses running the way the data goes
+const pathMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { t: { value: 0 } },
+  vertexShader: 'attribute float along;varying float vA;void main(){vA=along;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: 'uniform float t;varying float vA;void main(){float k=fract(vA*.06-t*1.2);float a=.22+.78*smoothstep(.8,1.,k);gl_FragColor=vec4(vec3(1.,.62,.12)*(.5+2.*a),a);}' });
+const pathG = new THREE.Group(); pathG.visible = false; scene.add(pathG);
+P.forEach(p => {
+  const pos = [], al = [];
+  p.order.forEach((i, n) => { const a = ledPos[i].clone().addScaledVector(ledN[i], 0.003); pos.push(a.x, a.y, a.z); al.push(n); });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('along', new THREE.Float32BufferAttribute(al, 1));
+  pathG.add(new THREE.Line(g, pathMat));
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.008, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 2.2, 0.6), toneMapped: false }));
+  s.position.copy(ledPos[p.order[0]]).addScaledVector(ledN[p.order[0]], 0.006); pathG.add(s);
+});
+
+// ---------- wet concrete floor ----------
+const reflector = new Reflector(new THREE.PlaneGeometry(40, 40), { textureWidth: 512, textureHeight: 512, color: 0x9a9a9a, clipBias: 0.003 });
+reflector.rotation.x = -Math.PI / 2; scene.add(reflector);
+{
+  const n = 256, cv = document.createElement('canvas'); cv.width = cv.height = n; const x = cv.getContext('2d'), img = x.createImageData(n, n);
+  const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const vn = (u, v) => { const i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, s = t => t * t * (3 - 2 * t), w = 8;
+    const a = hash(i % w, j % w), b = hash((i + 1) % w, j % w), c = hash(i % w, (j + 1) % w), d = hash((i + 1) % w, (j + 1) % w);
+    return a + (b - a) * s(f) + (c - a) * s(g) + (a - b - c + d) * s(f) * s(g); };
+  for (let y = 0; y < n; y++) for (let xx = 0; xx < n; xx++) {
+    const u = xx / n * 8, v = y / n * 8, h = vn(u, v) * 0.6 + vn(u * 2, v * 2) * 0.3 + vn(u * 4, v * 4) * 0.1, wet = Math.min(1, Math.max(0, (h - 0.42) * 4));
+    const o = (y * n + xx) * 4, a = 255 * (0.96 - 0.6 * wet); img.data[o] = img.data[o + 1] = img.data[o + 2] = a; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x1b1220, roughness: 0.88, metalness: 0, transparent: true, alphaMap: t, depthWrite: false }));
+  top.rotation.x = -Math.PI / 2; top.position.y = 0.001; scene.add(top);
+  // contact shadow under the car
+  const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sx = sc.getContext('2d'), rg = sx.createRadialGradient(64, 64, 8, 64, 64, 64);
+  rg.addColorStop(0, 'rgba(0,0,0,.92)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); sx.fillStyle = rg; sx.fillRect(0, 0, 128, 128);
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 5.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
+  sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.002, -2.45); scene.add(sh);
+}
+// exhaust pops at the limiter in Drive sim
+const flameTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,240,200,1)'); g.addColorStop(.3, 'rgba(255,140,30,.9)'); g.addColorStop(1, 'rgba(255,40,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const flames = tips.map(t => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, transparent: true })); s.position.set(t.position.x, 0.285, 0.11); s.visible = false; scene.add(s); return s; });
+
+// ---------- post: bloom ----------
+const hdr = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(256, 256, { type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: renderer.capabilities.isWebGL2 ? 4 : 0 }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.95, 0.55, 0.42);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ---------- camera views ----------
+const VIEWS = [
+  ['corner', [2.15, 1.18, 3.3], [0.12, 0.6, -0.75]],
+  ['rear', [0, 0.92, 3.7], [0, 0.66, -0.3]],
+  ['low', [-1.75, 0.18, 2.75], [0.05, 0.7, -0.5]],
+  ['close up', [0.66, 0.93, 0.82], [0.3, 0.82, 0]],
+  ['above', [1.1, 3.3, 2.6], [0, 0.55, -1.0]]
+];
+let vi = 0, tween = null;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function go(i, dur = 900) {
+  vi = i; const [, p, t] = VIEWS[i], to = { p: new THREE.Vector3(...p), t: new THREE.Vector3(...t) };
+  if (reduce || !dur) { camera.position.copy(to.p); controls.target.copy(to.t); controls.update(); return; }
+  tween = { from: { p: camera.position.clone(), t: controls.target.clone() }, to, t0: performance.now(), dur };
+}
+camera.position.set(6.5, 2.6, 9.5); controls.target.set(0, 0.7, -0.6);
+go(0, reduce ? 0 : 2600);
+canvas.addEventListener('dblclick', () => go(vi));
+
+function fit() {
+  const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false); composer.setSize(w, h);
+  const pr = renderer.getPixelRatio(); bloom.resolution.set(w * pr / 2, h * pr / 2);
+  reflector.getRenderTarget().setSize(Math.round(w * pr * 0.5), Math.round(h * pr * 0.5));
+  camera.aspect = w / h;
+  camera.fov = Math.min(50, Math.max(22, 2 * Math.atan(Math.tan(19 * Math.PI / 180) / camera.aspect) * 180 / Math.PI));
+  camera.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(fit); ro.observe(stage); fit();
+
+// ---------- tap an LED to see where it sits in the wiring ----------
+const tip = document.getElementById('tip');
+let down = null, tipT = 0;
+canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; tween = null; });
+canvas.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 || performance.now() - down.t > 450) return;
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = new THREE.Vector3();
+  let best = -1, bd = 18 * 18;
+  for (let i = 0; i < N; i++) { v.copy(ledPos[i]).project(camera); if (v.z > 1) continue; const sx = (v.x + 1) / 2 * r.width, sy = (1 - v.y) / 2 * r.height, q = (sx - mx) ** 2 + (sy - my) ** 2; if (q < bd) { bd = q; best = i; } }
+  if (best < 0) { tip.hidden = true; return; }
+  const d = L[best], p = P[d.pi];
+  tip.textContent = `${p.name}, row ${d.r + 1} of 9, column ${d.ob + 1} from the outside. LED ${d.di} on data line ${p.line}, or leds[${d.gi}].`;
+  tip.style.left = Math.min(r.width - 130, Math.max(130, mx)) + 'px'; tip.style.top = my + 'px'; tip.hidden = false; tipT = 4.5;
+});
+
+// ---------- per-frame: colours in, picture out ----------
+const TINT = { clear: [[1, 1, 1], [1, 1, 1]], smoked: [[.42, .42, .42], [.42, .42, .42]], stock: [[1, .07, .07], [1, .55, .06]] };
+const DOME = { clear: [[.035, .03, .036], [.035, .03, .036]], smoked: [[.012, .011, .013], [.012, .011, .013]], stock: [[.07, .012, .01], [.07, .04, .008]] };
+const ic = leds.instanceColor.array, gamma = v => v <= 0 ? 0 : v >= 1 ? 255 : Math.round(255 * Math.pow(v, 1 / 2.2));
+const avg = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], cnt = P.map(p => p.leds.length);
+let lensNow = 'clear', clock = 0;
+function lensSet(l) { lensNow = l; lensMat.color.set(l === 'smoked' ? 0x050405 : l === 'stock' ? 0x5a0806 : 0xffffff); lensMat.opacity = l === 'smoked' ? 0.55 : l === 'stock' ? 0.22 : 0.08; }
+// if the phone can't keep up, render fewer pixels rather than drop frames
+let pr = renderer.getPixelRatio(), ema = 1 / 60, qT = 0;
+function quality(dt) {
+  ema += (dt - ema) * 0.05; qT += dt;
+  if (qT > 2 && pr > 1 && ema > 0.026) { qT = 0; pr = Math.max(1, pr - 0.25); renderer.setPixelRatio(pr); fit(); }
+}
+function render(out, dt) {
+  clock += dt; quality(dt);
+  const tint = TINT[lensNow], dome = DOME[lensNow];
+  avg.forEach(a => a.fill(0));
+  for (let i = 0; i < N; i++) {
+    const d = L[i], f = tint[d.sec === 1 ? 1 : 0], o = dome[d.sec === 1 ? 1 : 0], j = i * 3;
+    const r = out[j] * f[0], g = out[j + 1] * f[1], b = out[j + 2] * f[2], a = avg[d.pi];
+    a[0] += r; a[1] += g; a[2] += b;
+    ic[j] = Math.max(o[0], r * 3.2); ic[j + 1] = Math.max(o[1], g * 3.2); ic[j + 2] = Math.max(o[2], b * 3.2);
+    const G = glowTex[d.pi], k = (d.r * G.w + d.c) * 4; G.data[k] = gamma(r); G.data[k + 1] = gamma(g); G.data[k + 2] = gamma(b); G.data[k + 3] = 255;
+  }
+  leds.instanceColor.needsUpdate = true; glowTex.forEach(G => G.tex.needsUpdate = true);
+  areas.forEach((ra, pi) => { const a = avg[pi], n = cnt[pi]; ra.color.setRGB(a[0] / n, a[1] / n, a[2] / n); ra.intensity = 9; });
+  // exhaust pops
+  const D = LS.DRV, hot = LS.isDrive() && D.rpm > LS.RED, k = hot ? 0.25 + D.pop * 1.1 + Math.random() * 0.15 : D.pop > 0.05 && LS.isDrive() ? D.pop : 0;
+  flames.forEach(s => { s.visible = k > 0.02; s.scale.setScalar(0.07 + k * 0.22); s.material.opacity = Math.min(1, k * 1.4); });
+  pathMat.uniforms.t.value = clock;
+  if (tipT > 0) { tipT -= dt; if (tipT <= 0) tip.hidden = true; }
+  if (tween) { let q = Math.min(1, (performance.now() - tween.t0) / tween.dur); q = q < .5 ? 4 * q * q * q : 1 - (-2 * q + 2) ** 3 / 2;
+    camera.position.lerpVectors(tween.from.p, tween.to.p, q); controls.target.lerpVectors(tween.from.t, tween.to.t, q); if (q >= 1) tween = null; }
+  controls.update();
+  composer.render();
+}
+lensSet('clear');
+LS.r3 = {
+  render(out, dt, lens) { if (lens !== lensNow) lensSet(lens); render(out, dt); },
+  lens: lensSet,
+  path(v) { pathG.visible = v; },
+  nextView() { go((vi + 1) % VIEWS.length); return VIEWS[vi][0]; },
+  view(name) { const i = VIEWS.findIndex(v => v[0] === name); if (i >= 0) { go(i, 0); document.getElementById('view').textContent = 'View: ' + name; } },
+  three: { renderer, scene, camera, composer }
+};
+LS.ready();
+}
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#cmdT').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
