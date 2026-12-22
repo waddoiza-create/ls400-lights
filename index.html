@@ -118,11 +118,16 @@ h1{font-stretch:125%;font-weight:300;font-size:clamp(32px,6vw,52px);line-height:
 .card[aria-pressed=true] i{color:#ff9b93}
 .pager{display:flex;gap:6px}
 .pager .btn{width:44px;padding:0}
+.scr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;margin-top:14px}
+.scr p{margin:0;font-size:14px;line-height:1.45;color:var(--mu);max-width:64ch;min-width:0;overflow-wrap:anywhere}
+.scr p b{color:var(--ink);font-weight:500}
+.scr p .bad{color:#ffb3aa}
 @media(min-width:980px){.rail{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;margin-inline:-4px;padding:4px}.pager{display:none}}
 </style>
 <section class="sec">
   <div class="hd"><h2>Show modes</h2><div class="pager"><button class="btn" id="railL" type="button" aria-label="Scroll modes back">‹</button><button class="btn" id="railR" type="button" aria-label="Scroll modes on">›</button></div></div>
   <div class="rail" id="rail"></div>
+  <div class="scr"><p id="scr" aria-live="polite">Loading show modes from GitHub…</p><button class="btn" id="scrB" type="button">Check GitHub</button></div>
 </section>
 
 <style>
@@ -258,10 +263,12 @@ footer p{margin:0 0 8px;max-width:62ch}
 </details>
 <footer>
   <p>Talks to the LS400 show sketch on the ESP32 over Bluetooth, as LS400-Lights. On iPhone, open this page in Bluefy.</p>
+  <p>Show modes from 18 on are scripts in the modes folder of this site. When you connect, any new or changed ones are sent to the lights and kept there.</p>
   <p>Render colours are approximate. Real LEDs look brighter at low levels than a screen shows.</p>
 </footer>
 </div>
 </main>
+<script src="lsvm.js"></script>
 <script>
 {
 // ================= panel geometry (from the show preview, mm, seen from behind) =================
@@ -474,7 +481,7 @@ const MODES=[
     if(DRV.pop>.02){const k=DRV.pop*.2;c=addC(c,k,k*.7,k*.2);}
     put(b,i,c);}};}}
 ];
-const NM=MODES.length;   // 18 show modes; 16 and 17 have the gas pedal
+const NM=MODES.length;   // 18 built-in show modes; 16 and 17 have the gas pedal. Scripted modes follow.
 
 // Stand-ins for the wiring tests, so the render shows roughly what the car is doing
 const PASS=[[1,0,0],[0,1,0],[0,0,1],[1,1,1]];
@@ -496,7 +503,7 @@ let custom=[1,.2,.15];
 const $=id=>document.getElementById(id);
 const NUS="6e400001-b5a3-f393-e0a9-e50e24dcca9e",NUS_RX="6e400002-b5a3-f393-e0a9-e50e24dcca9e",NUS_TX="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 const HAS_BT=!!(navigator.bluetooth&&navigator.bluetooth.requestDevice);
-let names=MODES.map(m=>m.n),inter=names.map((n,i)=>i>=16);
+let names=MODES.map(m=>m.n),inter=names.map((n,i)=>i>=16),sids=names.map(()=>null),boardList=false;
 let st={show:1,mode:3,test:14,paused:0,auto:1,map:0,speed:100,bright:255,limit:0,line:0,order:"rgb",ma:0,fps:0,rpm:700,thr:0,pedal:0,lights:1,brake:0,left:0,right:0,hazard:0,rev:0,freezes:0,brownout:0,hold:0,fpscap:60};
 let online=false,ever=false,device=null,rx=null,inbox="",chain=Promise.resolve(),reT=0,manualOff=false,lastShow=3,stAt=0;
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -519,9 +526,10 @@ async function linkUp(){
   rx=await svc.getCharacteristic(NUS_RX);const tx=await svc.getCharacteristic(NUS_TX);
   inbox="";tx.addEventListener('characteristicvaluechanged',onData);await tx.startNotifications();
   setLink(true);send('json');wake();
+  setTimeout(syncNow,600);
 }
 function onDrop(){
-  rx=null;setLink(false,manualOff?'Disconnected':'Reconnecting…');
+  rx=null;SC.busy=false;setLink(false,manualOff?'Disconnected':'Reconnecting…');
   clearTimeout(reT);if(manualOff)return;
   reT=setTimeout(async()=>{try{await linkUp();}catch(e){onDrop();}},1500);
 }
@@ -530,8 +538,8 @@ function onData(e){
   while((k=inbox.indexOf('\n'))>=0){
     const line=inbox.slice(0,k).trim();inbox=inbox.slice(k+1);if(!line)continue;
     try{
-      if(line[0]==='{')merge(JSON.parse(line));
-      else if(line[0]==='['){const m=JSON.parse(line);names=m.map(x=>String(x.n));inter=m.map(x=>!!x.i);buildRail();}
+      if(line[0]==='{'){const o=JSON.parse(line);if(!scriptMsg(o))merge(o);}
+      else if(line[0]==='['){const m=JSON.parse(line);names=m.map(x=>String(x.n));inter=m.map(x=>!!x.i);sids=m.map(x=>x.s?String(x.s):null);boardList=true;buildRail();}
     }catch(err){}
   }
   if(inbox.length>4000)inbox='';
@@ -555,7 +563,7 @@ function cmd(c){
 function local(c){
   const s=st,a=c.trim().toLowerCase().split(/\s+/),n=+a[1];
   switch(a[0]){
-    case 'f':s.show=1;s.test=14;s.paused=0;s.hold=0;s.mode=a.length>1?n:(s.mode+1)%NM;break;
+    case 'f':s.show=1;s.test=14;s.paused=0;s.hold=0;s.mode=a.length>1?n:(s.mode+1)%names.length;break;
     case 'a':s.auto^=1;break;
     case '.':s.paused^=1;break;
     case 'x':s.show=0;s.test=0;break;
@@ -586,6 +594,104 @@ function setLink(v,msg){
   dirtyUI=true;
 }
 
+// ================= scripted show modes (modes/ folder on GitHub) =================
+// Each script is compiled here: to bytecode for the ESP32 and to JavaScript for these previews.
+const SC={list:[],byId:{},errs:[],loaded:false,loadErr:'',busy:false,msg:'',bad:false,sent:-1,board:null};
+const SENS={rpm:700,thr:0,brake:0,left:0,right:0,hazard:0,lights:1,rev:0,blink:0,pop:0};
+let ENV=null;
+function scriptEnv(){
+  if(ENV&&ENV.mapping===mapping)return ENV;
+  const byData=new Array(N);L.forEach((d,li)=>{byData[d.gi]=li;});
+  const f=k=>Float64Array.from(byData,li=>k(L[li],li));
+  const geo={panel:f(d=>d.pi),row:f(d=>d.r),col:f(d=>d.col),pcol:f(d=>d.ob),pcols:f(d=>P[d.pi].cols),band:f(d=>d.sec),side:f(d=>P[d.pi].side==='L'?0:1),
+    outward:f(d=>d.PM),ring:f(d=>d.ring),px:f(d=>d.x),py:f(d=>d.y),mapx:f(d=>d.U)};
+  ENV={mapping,N,geo,map:['whole','mirror','panel'].indexOf(mapping),S:SENS,out:Int32Array.from(byData),X:geo.mapx,Y:f(d=>d.r/8)};
+  return ENV;
+}
+function makeSim(i){
+  if(i<NM)return MODES[i].make();
+  const sc=SC.byId[sids[i]];
+  if(!sc||!sc.ok)return TSIM.off();
+  const inst=LSVM.instantiate(sc,scriptEnv(),{onError:e=>{if(!sc.runErr){sc.runErr=e.short||e.message;showScr();}}});
+  return (b,t,dt)=>{inst.frame(b,t,dt);};
+}
+function localList(){
+  if(boardList&&online)return;
+  names=MODES.map(m=>m.n).concat(SC.list.map(s=>s.name));
+  inter=names.map((n,i)=>i>=16&&i<NM).concat([]);SC.list.forEach((s,k)=>{inter[NM+k]=s.gas;});
+  sids=MODES.map(()=>null).concat(SC.list.map(s=>s.id));
+  buildRail();
+}
+async function loadScripts(){
+  SC.loaded=false;SC.loadErr='';showScr();
+  const bust='?v='+Date.now();
+  try{
+    const r=await fetch('modes/index.json'+bust,{cache:'no-store'});
+    if(!r.ok)throw new Error(r.status===404?'there is no modes/index.json yet':'GitHub answered '+r.status);
+    const idx=await r.json(),files=(Array.isArray(idx)?idx:idx.modes||[]).map(String).filter(f=>/^[\w-]+\.js$/.test(f));
+    const texts=await Promise.all(files.map(f=>fetch('modes/'+f+bust,{cache:'no-store'}).then(x=>x.ok?x.text():Promise.reject(new Error(f+' is listed but missing')))));
+    const list=[],errs=[],seen=new Set();
+    texts.forEach((src,k)=>{
+      try{const c=LSVM.compile(src,{id:files[k]});if(seen.has(c.id))throw new Error('two files give the id '+c.id);seen.add(c.id);c.ok=true;c.file=files[k];list.push(c);}
+      catch(e){errs.push(files[k]+' '+(e.message||e));}
+    });
+    if(list.length>32)errs.push('only the first 32 scripts fit on the lights');
+    SC.list=list.slice(0,32);SC.errs=errs;SC.byId={};SC.list.forEach(c=>{SC.byId[c.id]=c;});
+  }catch(e){SC.loadErr=String(e.message||e);}
+  SC.loaded=true;SC.sent=-1;
+  localList();
+  if(online&&boardList)buildRail();
+  showScr();syncNow();
+}
+// talking to the ESP32 for the sync: replies are JSON lines with these keys
+const ioL=new Set();
+function scriptMsg(o){
+  if(o.scripterr!==undefined){SC.msg='The lights stopped a scripted mode: '+o.scripterr;SC.bad=true;showScr();return true;}
+  if(!('scripts' in o||'sp' in o||'se' in o||'sk' in o||'sc' in o||'sx' in o||'serr' in o))return false;
+  ioL.forEach(f=>f(o));return true;
+}
+function sendWait(text){
+  if(!online||!rx)return Promise.reject(new Error('not connected'));
+  const data=enc.encode(text+'\n');
+  const p=chain.then(()=>rx.writeValueWithResponse?rx.writeValueWithResponse(data):rx.writeValue(data));
+  chain=p.catch(()=>{});return p;
+}
+const pageIO={
+  send:sendWait,
+  ask(line,match,ms){return new Promise((res,rej)=>{
+    let t=0;const done=()=>{clearTimeout(t);ioL.delete(f);};
+    const f=o=>{const r=match(o);if(!r)return;done();if(r.err)rej(Object.assign(new Error(r.err),{fromLights:true}));else res(r);};
+    t=setTimeout(()=>{done();rej(new Error('timed out'));},ms);
+    ioL.add(f);sendWait(line).catch(e=>{done();rej(e);});
+  });}
+};
+async function syncNow(){
+  if(!online||!SC.loaded||SC.busy||SC.loadErr)return;
+  SC.busy=true;SC.bad=false;SC.msg='Checking the scripts on the lights…';showScr();
+  try{
+    const r=await LSVM.syncScripts(SC.list,pageIO,m=>{SC.msg=m+'…';showScr();});
+    SC.sent=r.sent;SC.msg=r.mem===0?'The lights have the scripts but not enough free memory to run them.':'';SC.bad=r.mem===0;
+  }catch(e){
+    SC.bad=true;
+    SC.msg=/timed out/.test(e.message)&&SC.sent<0?'The lights didn\'t answer. They may still have the sketch without scripted modes: flash LS400_Show_Scripts once over USB.':'Couldn\'t send the scripts: '+e.message+'. Reconnect to try again.';
+  }finally{SC.busy=false;showScr();}
+}
+function showScr(){
+  const el=$('scr');if(!el)return;
+  const n=SC.list.length,esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let h;
+  if(!SC.loaded)h='Loading show modes from GitHub…';
+  else if(SC.loadErr)h=`<span class="bad">Couldn't read the modes folder: ${esc(SC.loadErr)}.</span>`;
+  else if(SC.busy||SC.msg)h=SC.bad?`<span class="bad">${esc(SC.msg)}</span>`:esc(SC.msg);
+  else if(!n)h='No scripted modes in the modes folder yet.';
+  else if(online)h=`<b>${n} scripted mode${n>1?'s':''}</b> from GitHub, all on the lights${SC.sent>0?` (${SC.sent} sent just now)`:''}.`;
+  else h=`<b>${n} scripted mode${n>1?'s':''}</b> from GitHub. Connect to send them to the lights.`;
+  const probs=SC.errs.concat(SC.list.filter(s=>s.runErr).map(s=>`${s.file}: ${s.runErr} (in the preview)`));
+  if(probs.length)h+=` <span class="bad">${probs.map(esc).join(' · ')}</span>`;
+  if(el.innerHTML!==h)el.innerHTML=h;
+}
+$('scrB').addEventListener('click',()=>{if(!SC.busy)loadScripts();});
+
 // ================= UI =================
 let dirtyUI=true;
 const flatPos=new Int32Array(N);  // where each LED sits in the flat dot-matrix strips
@@ -607,9 +713,9 @@ function flatCanvas(cv){const ctx=cv.getContext('2d'),img=ctx.createImageData(FW
 // mode cards with live previews
 const rail=$('rail');let cards=[];
 function buildRail(){
-  io.disconnect();rail.innerHTML=names.map((n,i)=>`<button class="card" type="button" data-i="${i}" aria-pressed="false"><canvas width="${FW}" height="${FH}" aria-hidden="true"></canvas><span><i>${i}</i><b></b>${inter[i]?'<em>Gas pedal</em>':''}</span></button>`).join('');
+  io.disconnect();key=null;rail.innerHTML=names.map((n,i)=>`<button class="card" type="button" data-i="${i}" aria-pressed="false"><canvas width="${FW}" height="${FH}" aria-hidden="true"></canvas><span><i>${i}</i><b></b>${inter[i]?'<em>Gas pedal</em>':''}</span></button>`).join('');
   cards=[...rail.querySelectorAll('.card')].map((el,i)=>{el.querySelector('b').textContent=names[i];el.querySelector('b').style.fontWeight='500';
-    const f=flatCanvas(el.querySelector('canvas')),buf=new Float32Array(N*3),c={el,f,buf,i,vis:false,sim:i<NM?MODES[i].make():TSIM.off(),t:0};
+    const f=flatCanvas(el.querySelector('canvas')),buf=new Float32Array(N*3),c={el,f,buf,i,vis:false,sim:makeSim(i),t:0};
     for(let k=0;k<40;k++){c.t+=1/12;c.sim(buf,c.t,1/12);}drawFlat(f.ctx,f.img,f.u32,buf,1);return c;});
   cards.forEach(c=>io.observe(c.el));dirtyUI=true;
 }
@@ -622,7 +728,7 @@ rail.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'
 
 // transport
 const showMode=()=>st.show&&!st.hold;
-const nextMode=d=>{let m=(st.show?st.mode:lastShow);m=((m+d)%NM+NM)%NM;cmd('f '+m);};
+const nextMode=d=>{const n=names.length;let m=(st.show?st.mode:lastShow);m=((m+d)%n+n)%n;cmd('f '+m);};
 $('prev').addEventListener('click',()=>nextMode(-1));
 $('next').addEventListener('click',()=>nextMode(1));
 $('pause').addEventListener('click',()=>cmd('.'));
@@ -745,7 +851,7 @@ $('snd').addEventListener('click',e=>{snd.set(!snd.on);e.currentTarget.setAttrib
 const press=(el,v)=>el.setAttribute('aria-pressed',String(!!v));
 function simKeyNow(){
   if(st.hold)return 'off';
-  if(st.show)return Math.min(NM-1,Math.max(0,st.mode|0));
+  if(st.show)return Math.min(names.length-1,Math.max(0,st.mode|0));
   return TKEY[st.test]||'off';
 }
 function render(){
@@ -787,7 +893,7 @@ const flatF=flatCanvas($('flat'));
 function setSim(k){
   if(k===key)return;
   if(cur){prv=cur;bufP.set(bufC);fade=0;}
-  key=k;cur={f:typeof k==='number'?MODES[k].make():TSIM[k](),t:0};
+  key=k;cur={f:typeof k==='number'?makeSim(k):TSIM[k](),t:0};
 }
 function syncDrive(){
   for(const k of ['lights','brake','left','right','hazard','rev']){const v=!!st[k];if(v&&!DRV[k]){if(k==='lights')DRV.lightT=0;else if(k!=='brake'&&k!=='rev')DRV.blinkT=0;}DRV[k]=v;}
@@ -796,12 +902,14 @@ function syncDrive(){
 let last=performance.now();
 function tick(now){
   const dt=Math.min(.05,(now-last)/1000);last=now;frameN++;
-  if(st.map!==prevMap){prevMap=st.map;applyMapping(['whole','mirror','panel'][st.map]||'whole');key=null;prv=null;cards.forEach(c=>{c.sim=c.i<NM?MODES[c.i].make():TSIM.off();c.t=0;});}
+  if(st.map!==prevMap){prevMap=st.map;applyMapping(['whole','mirror','panel'][st.map]||'whole');key=null;prv=null;cards.forEach(c=>{c.sim=makeSim(c.i);c.t=0;});}
   setSim(simKeyNow());
   syncDrive();driveStep(dt);
+  SENS.rpm=DRV.rpm;SENS.thr=Math.max(DRV.thr,DRV.pedal?1:0);SENS.brake=+DRV.brake;SENS.left=+DRV.left;SENS.right=+DRV.right;SENS.hazard=+DRV.hazard;
+  SENS.lights=+DRV.lights;SENS.rev=+DRV.rev;SENS.blink=(DRV.left||DRV.right||DRV.hazard)&&DRV.blinkT%.75<.5?1:0;SENS.pop=DRV.pop;
   if(DRV.popN!==lastPop){lastPop=DRV.popN;snd.pop();}
   // demo: auto-cycle like the sketch does, skipping the two drive modes
-  if(!online&&st.auto&&st.show&&!st.paused&&!st.hold&&!inter[st.mode]){demoT+=dt;if(demoT>=10){demoT=0;let m=st.mode;do{m=(m+1)%NM;}while(inter[m]);st.mode=m;dirtyUI=true;}}else demoT=0;
+  if(!online&&st.auto&&st.show&&!st.paused&&!st.hold&&!inter[st.mode]){demoT+=dt;if(demoT>=10){demoT=0;let m=st.mode;for(let k=0;k<names.length;k++){m=(m+1)%names.length;if(!inter[m])break;}st.mode=m;dirtyUI=true;}}else demoT=0;
   const sp=(st.speed||100)/100,run=animate&&!(st.paused&&st.show);
   if(run){const d=dt*sp;cur.t+=d;cur.f(bufC,cur.t,d);if(prv){prv.t+=d;prv.f(bufP,prv.t,d);}}
   else if(cur.t===0){for(let k=0;k<90;k++){cur.t+=1/30;cur.f(bufC,cur.t,1/30);}}
@@ -841,6 +949,7 @@ setTimeout(()=>{if(!LS.r3)$('load').textContent='The 3D car needs an internet co
 applyMapping('whole');prevMap=0;
 buildRail();setLink(false);render();
 requestAnimationFrame(tick);
+loadScripts();
 }
 </script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
