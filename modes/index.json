@@ -1,0 +1,9 @@
+{
+  "modes": [
+    "aurora.js",
+    "meteor-shower.js",
+    "lava-lamp.js",
+    "ocean-swell.js",
+    "rev-meter.js"
+  ]
+}
